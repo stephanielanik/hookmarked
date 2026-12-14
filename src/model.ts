@@ -32,7 +32,7 @@ const workspace = z.object({ checkpoint: checkpointSchema, counters: z.array(cou
 export const componentSchema = workspace.extend({ id, name: words })
 export const projectSchema = workspace.extend({
   id, name: words, description: words, status: z.enum(statuses), type: words,
-  start: words, completed: words, measurements: words, notes: words, modifications: words,
+  start: words, completed: words, patternSize: words.optional(), measurements: words, notes: words, modifications: words,
   patternId: words, photos: ids, stitches: ids, stitchNotes: z.array(z.object({ stitchId: id, note: words })).optional(), components: z.array(componentSchema),
   activeComponentId: id.optional(), effort: words, time: words, quick: z.boolean(), easy: z.boolean(), nearly: z.boolean(),
   illustration: z.enum(['blanket', 'cardigan', 'cushion', 'tote']).optional(),
@@ -54,13 +54,13 @@ export const stitchSchema = z.object({
   instructions: words, tutorial: words, notes: words, photos: ids,
   aliases: z.array(words).optional(), category: z.enum(stitchCategories).optional(),
   additionalCategories: z.array(z.enum(stitchCategories)).optional(), entryType: z.enum(stitchTypes).optional(),
-  difficulty: z.enum(stitchDifficulties).optional(), steps: z.array(words).optional(), relatedStitchIds: ids.optional(), needsResearch: z.boolean().optional(),
+  difficulty: z.enum(stitchDifficulties).optional(), steps: z.array(words).optional(), relatedStitchIds: ids.optional(), patternReference: z.object({ patternId: id, name: words, page: count }).optional(), needsResearch: z.boolean().optional(),
   multiple: words.optional(), repeat: words.optional(), turningChain: words.optional(),
   tips: words.optional(), source: words.optional(), favorite: z.boolean().optional(), viewedAt: words.optional(),
 })
 export const materialSchema = z.object({
   id, kind: z.enum(['Yarn', 'Hook']), brand: words, name: words, fiber: words, weight: words,
-  color: words, colorNumber: words, dyeLot: words, quantity: words, length: words,
+  color: words, colorNumber: words, dyeLot: words, quantity: words, remainingSkeins: z.number().finite().nonnegative().optional(), purchasedSkeins: z.number().finite().nonnegative().optional(), previousSkeins: z.number().finite().nonnegative().optional(), length: words,
   size: words, letter: words, material: words, notes: words, photos: ids,
 })
 export const recordSchemas = { projects: projectSchema, patterns: patternSchema, stitches: stitchSchema, materials: materialSchema }

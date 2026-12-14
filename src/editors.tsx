@@ -1,5 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { counterTypes, emptyCheckpoint, newPattern, newWorkspace, safeUrl, statuses, stitchCategories, stitchDifficulties, stitchTypes, today, uid, type Asset, type Checkpoint, type Component, type Counter, type CurrentMaterials, type Material, type Pattern, type Project, type Snapshot, type Stitch } from './model'
+import { duplicateStitches, normalizeInstructions } from './stitch-input'
+import { remainingSkeins } from './yarn'
 import { matchesStitch } from './stitch-reference'
 import { Checks, Field, Select, Upload } from './ui'
 
@@ -23,8 +25,8 @@ export function ProjectEditor({ project, snapshot, save }: { project: Project; s
   const [mode, setMode] = useState('Existing pattern')
   const [pattern, setPattern] = useState(newPattern)
   const [patternAssets, setPatternAssets] = useState<Asset[]>([])
-  const field = (key: 'name' | 'type' | 'description' | 'start' | 'completed' | 'measurements' | 'notes' | 'modifications' | 'effort' | 'time', label: string, type?: string) =>
-    <Field label={label} type={type} required={key === 'name'} value={draft[key]} change={value => set({ ...draft, [key]: value })}/>
+  const field = (key: 'name' | 'type' | 'description' | 'start' | 'completed' | 'patternSize' | 'measurements' | 'notes' | 'modifications' | 'effort' | 'time', label: string, type?: string) =>
+    <Field label={label} type={type} required={key === 'name'} value={draft[key] ?? ''} change={value => set({ ...draft, [key]: value })}/>
   return <Form save={async () => {
     const attachment = mode === 'Existing pattern' ? undefined : await preparePattern(pattern, patternAssets)
     await save({ ...draft, name: draft.name.trim(), photos: [...assets.map(asset => asset.id), ...draft.photos] }, assets, attachment)
@@ -43,6 +45,7 @@ export function ProjectEditor({ project, snapshot, save }: { project: Project; s
     {mode === 'Existing pattern' ? <Select label="Pattern" value={draft.patternId} values={[{ value: '', label: 'No pattern selected' }, ...snapshot.patterns.map(pattern => ({ value: pattern.id, label: pattern.name }))]} change={patternId => set({ ...draft, patternId })}/>
       : <PatternFields key={mode} pattern={pattern} change={setPattern} assets={patternAssets} setAssets={setPatternAssets}/>}
     <div className="form-grid">{field('start', 'Start date', 'date')}{field('completed', 'Completion date', 'date')}</div>
+    {field('patternSize', 'Pattern Size / Variant')}
     {field('measurements', 'Finished measurements')}{field('modifications', 'Modifications', 'textarea')}{field('notes', 'Personal notes', 'textarea')}
     <div className="form-grid">{field('effort', 'Effort label')}{field('time', 'Estimated time label')}</div>
     <div className="checkboxes">{(['quick', 'easy', 'nearly'] as const).map((key, index) => <label key={key}><input type="checkbox" checked={draft[key]} onChange={event => set({ ...draft, [key]: event.target.checked })}/>{['Quick project', 'Low effort', 'Nearly finished'][index]}</label>)}</div>
@@ -157,19 +160,55 @@ export function MarkerEditor({ marker, page, save }: { marker?: Pattern['markers
   const [draft, set] = useState(marker ?? { id: uid(), page, section: '', note: '' })
   return <Form save={() => save(draft)}><Field label="Page" value={draft.page} change={page => set({ ...draft, page })}/><Field label="Section or bookmark name" value={draft.section} change={section => set({ ...draft, section })}/><Field label="Page notes" value={draft.note} type="textarea" change={note => set({ ...draft, note })}/></Form>
 }
-export function StitchEditor({ stitch, save, button }: { stitch: Stitch; save: (stitch: Stitch, assets: Asset[]) => Promise<void>; button?: string }) {
+export function StitchEditor({ stitch, save, button, library = [], onMatch, onDelete, linkedProjects = 0 }: {
+  stitch: Stitch; save: (stitch: Stitch, assets: Asset[]) => Promise<void>; button?: string
+  library?: Stitch[]; onMatch?: (stitch: Stitch) => void | Promise<void>
+  onDelete?: () => Promise<void>; linkedProjects?: number
+}) {
   const [draft, set] = useState(stitch)
   const [assets, setAssets] = useState<Asset[]>([])
+  const [reviewed, setReviewed] = useState('')
+  const [actionError, setActionError] = useState('')
+  const [acting, setActing] = useState(false)
+  const matches = stitch.name ? [] : duplicateStitches(draft, library)
+  const identity = JSON.stringify([draft.name, draft.abbreviation, draft.aliases])
+  const review = matches.length > 0 && reviewed === identity
+  const handle = async (action: () => void | Promise<void>) => {
+    setActing(true)
+    setActionError('')
+    try { await action() } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'The stitch action could not be completed.')
+    } finally { setActing(false) }
+  }
   const field = (key: 'name' | 'abbreviation' | 'instructions' | 'tutorial' | 'notes', label: string, type?: string) =>
     <Field label={label} type={type} required={key === 'name' || key === 'instructions'} value={draft[key]} change={value => set({ ...draft, [key]: value })}/>
-  return <Form button={button} save={async () => {
+  return <Form button={review ? 'Save as a distinct variation' : button} save={async () => {
     const name = draft.name.trim()
-    if (!name || !draft.instructions.trim()) throw new Error('Enter a stitch name and instructions.')
-    await save({ ...draft, name, aliases: draft.aliases?.map(alias => alias.trim()).filter(Boolean),
-      steps: draft.steps?.map(step => step.trim()).filter(Boolean), photos: [...draft.photos, ...assets.map(asset => asset.id)] }, assets)
+    const instructions = normalizeInstructions(draft.instructions)
+    if (!name || !instructions.length) throw new Error('Enter a stitch name and instructions.')
+    if (matches.length && !review) {
+      setReviewed(identity)
+      throw new Error('Review the matches before choosing an existing stitch or saving a distinct variation.')
+    }
+    const autoSteps = !stitch.id.startsWith('reference-') &&
+      (!draft.steps?.length || draft.steps.join('\n') === stitch.instructions)
+    await save({ ...draft, name, instructions: instructions.join('\n'),
+      aliases: draft.aliases?.map(alias => alias.trim()).filter(Boolean),
+      steps: autoSteps ? instructions : draft.steps && normalizeInstructions(draft.steps.join('\n')),
+      photos: [...draft.photos, ...assets.map(asset => asset.id)] }, assets)
   }}>
     {field('name', 'Stitch name')}{field('abbreviation', 'US abbreviation')}
+    <p className="muted">Enter one instruction per line. Do not number the steps; Hookmarked adds the numbering automatically.</p>
     {field('instructions', 'Written instructions', 'textarea')}
+    {draft.patternReference && <p className="muted">From {draft.patternReference.name}, page {draft.patternReference.page}. Review the extracted text before saving.</p>}
+    {review && <section className="notice" aria-label="Possible duplicate stitches">
+      <strong>Possible duplicate stitches</strong>
+      {matches.map(match => <p key={match.id}>{match.name}{match.abbreviation && ' · ' + match.abbreviation}
+        {onMatch && <button type="button" className="text-button" disabled={acting} onClick={() => void handle(() => onMatch(match))}>Use existing {match.name}</button>}
+      </p>)}
+      <p>Close this editor to cancel, or save your distinct variation below.</p>
+    </section>}
+    {actionError && <p role="alert" className="notice error">{actionError}</p>}
     <details className="stitch-editor-details"><summary>Reference details</summary>
       <div className="form-grid">
         <Select label="Primary category" value={draft.category ?? stitchCategories[0]} values={stitchCategories} change={category =>
@@ -188,6 +227,10 @@ export function StitchEditor({ stitch, save, button }: { stitch: Stitch; save: (
     </details>
     {field('tutorial', 'Tutorial URL', 'url')}{field('notes', 'Personal notes', 'textarea')}
     <Upload label={assets.length ? assets.length + ' photos selected' : 'Add stitch photographs'} accept="image/*" multiple change={setAssets}/>
+    {onDelete && <button type="button" className="text-button danger" disabled={acting} onClick={() => {
+      const impact = linkedProjects ? ` This removes the links and stitch-specific notes from ${linkedProjects} ${linkedProjects === 1 ? 'project' : 'projects'}.` : ''
+      if (window.confirm('Delete “' + stitch.name + '”?' + impact + ' Photos used by other records will be kept.')) void handle(onDelete)
+    }}>Delete stitch</button>}
   </Form>
 }
 export function ProjectStitchPicker({ stitches, link, create }: {
@@ -220,13 +263,14 @@ export function ProjectStitchNoteEditor({ note, save }: { note: string; save: (n
 export function MaterialEditor({ material, save }: { material: Material; save: (material: Material, assets: Asset[]) => Promise<void> }) {
   const [draft, set] = useState(material)
   const [assets, setAssets] = useState<Asset[]>([])
-  const field = (key: Exclude<keyof Material, 'photos' | 'id' | 'kind'>, label: string, type?: string, required = false) =>
+  const field = (key: Exclude<keyof Material, 'photos' | 'id' | 'kind' | 'remainingSkeins' | 'purchasedSkeins' | 'previousSkeins'>, label: string, type?: string, required = false) =>
     <Field label={label} required={required} type={type} value={draft[key]} change={value => set({ ...draft, [key]: value })}/>
   return <Form save={() => save({ ...draft, photos: [...draft.photos, ...assets.map(asset => asset.id)] }, assets)}>
     {field('brand', 'Brand')}
     {draft.kind === 'Yarn' ? <>
       {field('name', 'Product or line', 'text', true)}{field('fiber', 'Fiber content')}{field('weight', 'Weight category')}
-      <div className="form-grid">{field('color', 'Color name')}{field('colorNumber', 'Color number')}{field('dyeLot', 'Dye lot')}{field('quantity', 'Skein quantity', 'number')}</div>
+      <div className="form-grid">{field('color', 'Color name')}{field('colorNumber', 'Color number')}{field('dyeLot', 'Dye lot')}<Field label="Remaining skeins" type="number" step="any" value={String(remainingSkeins(draft))} change={value => set({ ...draft, remainingSkeins: Number(value), previousSkeins: undefined })}/>
+      <Field label="Originally purchased skeins" type="number" step="any" value={draft.purchasedSkeins?.toString() ?? ''} change={value => set({ ...draft, purchasedSkeins: value ? Number(value) : undefined })}/></div>
       {field('length', 'Skein weight or yardage')}<Upload label={assets[0]?.name ?? 'Yarn photograph'} accept="image/*" change={setAssets}/>
     </> : <div className="form-grid">{field('size', 'Size in millimeters', 'text', true)}{field('letter', 'Letter designation')}{field('material', 'Material')}</div>}
     {field('notes', 'Personal notes', 'textarea')}

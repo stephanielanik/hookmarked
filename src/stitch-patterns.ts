@@ -4,6 +4,23 @@ type PatternRevision = Pick<Stitch, 'instructions'> & Partial<Pick<Stitch,
   'source' | 'steps' | 'multiple' | 'repeat' | 'turningChain' | 'tips' | 'aliases' | 'relatedStitchIds'>>
 
 export const patternRevisions: Record<string, PatternRevision> = {
+  'reference-alpine': {
+    source: 'https://www.stitching-together.com/alpine-stitch/',
+    instructions: 'Practice the Alpine stitch with 29 working stitches. A front-post double crochet wraps around the post of a dc two rows below. Yarn over, pass the hook from front to back and out to the front around that post, pull the loop up to the height of the current row, and finish as a dc. The FPdc replaces one sc position in the row directly below, so leave that sc unworked.',
+    multiple: 'Chain 30 for the practice swatch. An even foundation chain leaves an odd number of working stitches.',
+    turningChain: 'On dc and texture rows, ch 2 counts as the first stitch. On sc rows, ch 1 does not count.',
+    steps: [
+      'Row 1: Sc in the second chain from the hook and in every remaining chain. Turn. 29 stitches.',
+      'Row 2: Ch 2 for the first stitch, then dc in each of the remaining 28 stitches. Turn. 29 stitches.',
+      'Row 3: Ch 1 and sc in all 29 stitches, including the top of the counted chain at the far edge. Turn. 29 stitches.',
+      'Row 4: Ch 2 for the first stitch. Repeat [FPdc around the dc two rows down, leaving the sc above it unworked; dc in the next sc] 14 times. Turn. 29 stitches.',
+      'Row 5: Ch 1 and sc in every stitch. Turn. 29 stitches.',
+      'Row 6: Ch 2 for the first stitch. Repeat [dc in the next sc; FPdc around the dc two rows down, leaving its intervening sc unworked] 13 times. Dc in each of the last two stitches. Turn. 29 stitches.',
+    ],
+    repeat: 'Repeat Rows 3–6. On the final repeat, end with another Row 3 so the swatch finishes with single crochet.',
+    tips: 'Make post loops tall enough to meet the working edge. Alpine fabric may curl and can benefit from blocking.',
+    relatedStitchIds: ['reference-fpdc', 'reference-4', 'reference-2'],
+  },
   'reference-bobble-grid': {
     aliases: ['Bubble dot pattern', 'Staggered bobble dots'],
     source: 'https://crochet.guide/projects/bobble-blanket',

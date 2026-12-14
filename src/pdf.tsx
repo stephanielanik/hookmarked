@@ -1,16 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
-import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-dist'
+import { getDocument, GlobalWorkerOptions, TextLayer, type PDFDocumentProxy } from 'pdfjs-dist'
 import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { ArrowLeft, ArrowRight, Minus, Plus } from 'lucide-react'
 import { base } from './ui'
+import { capturePdfSelection, restorePdfSelection, type PdfSelection } from './pdf-selection'
 import type { Repository } from './repository'
 
 GlobalWorkerOptions.workerSrc = worker
 
-export default function PdfReader({ id, page, change, repository }: {
-  id: string; page: number; change: (page: number) => void; repository: Repository
+export default function PdfReader({ id, page, change, repository, onSelection }: {
+  id: string; page: number; change: (page: number) => void; repository: Repository; onSelection: (selection: PdfSelection) => void
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
+  const layer = useRef<HTMLDivElement>(null)
+  const selections = useRef(new Map<number, PdfSelection>())
+  const renderedPage = useRef<number>(0)
+  const [selectText, setSelectText] = useState(false)
+  const [textStatus, setTextStatus] = useState<'loading' | 'ready' | 'empty'>('loading')
   const reader = useRef<HTMLDivElement>(null)
   const [document, setDocument] = useState<PDFDocumentProxy>()
   const [error, setError] = useState('')
@@ -40,24 +46,54 @@ export default function PdfReader({ id, page, change, repository }: {
   }, [])
   const current = Math.min(Math.max(1, page), document?.numPages ?? 1)
   useEffect(() => {
+    if (!selectText) return
+    const onChange = () => {
+      const element = layer.current
+      if (!element || renderedPage.current !== current) return
+      const saved = capturePdfSelection(element, window.getSelection(), current)
+      if (saved) {
+        selections.current.set(current, saved)
+        onSelection(saved)
+      }
+    }
+    window.document.addEventListener('selectionchange', onChange)
+    return () => window.document.removeEventListener('selectionchange', onChange)
+  }, [current, selectText, onSelection])
+  useEffect(() => {
     if (!document) return
     let active = true
+    let textLayer: TextLayer | undefined
     let render: ReturnType<Awaited<ReturnType<PDFDocumentProxy['getPage']>>['render']> | undefined
-    void document.getPage(current).then(source => {
-      if (!active || !canvas.current) return
+    renderedPage.current = 0
+    setTextStatus('loading')
+    layer.current?.replaceChildren()
+    void document.getPage(current).then(async source => {
+      if (!active || !canvas.current || !layer.current) return
       const scale = width / source.getViewport({ scale: 1 }).width * zoom
       const viewport = source.getViewport({ scale })
       const density = Math.min(devicePixelRatio || 1, 2, 4096 / Math.max(viewport.width, viewport.height))
       const element = canvas.current
+      const container = layer.current
       element.width = Math.ceil(viewport.width * density)
       element.height = Math.ceil(viewport.height * density)
       element.style.width = viewport.width + 'px'
       element.style.height = viewport.height + 'px'
       render = source.render({ canvas: element, viewport, transform: [density, 0, 0, density, 0, 0] })
-      return render.promise
+      if (!selectText) return render.promise
+      container.style.setProperty('--total-scale-factor', String(viewport.scale * viewport.userUnit))
+      textLayer = new TextLayer({ container, viewport, textContentSource: source.streamTextContent() })
+      const text = textLayer.render().then(() => {
+        if (!active) return
+        const selectable = textLayer?.textContentItemsStr.some(item => item.trim())
+        setTextStatus(selectable ? 'ready' : 'empty')
+        renderedPage.current = current
+        const saved = selections.current.get(current)
+        if (saved && selectable) restorePdfSelection(container, saved)
+      }).catch(() => { if (active) setTextStatus('empty') })
+      await Promise.all([text, render.promise])
     }).catch(error => { if (active) setError(error instanceof Error ? error.message : 'Could not render the page.') })
-    return () => { active = false; render?.cancel() }
-  }, [document, current, width, zoom])
+    return () => { active = false; renderedPage.current = 0; render?.cancel(); textLayer?.cancel() }
+  }, [document, current, width, zoom, selectText])
   return <div className="pdf-reader" ref={reader}>
     {error ? <p role="alert" className="notice error">{error}</p> : <>
       {!document && <p role="status">Opening PDF…</p>}
@@ -69,8 +105,14 @@ export default function PdfReader({ id, page, change, repository }: {
         <button className="icon-button" aria-label="Next page" disabled={current >= document.numPages} onClick={() => change(current + 1)}><ArrowRight size={18}/></button>
         <button className="icon-button" aria-label="Zoom out" disabled={zoom <= 1} onClick={() => setZoom(zoom - .25)}><Minus size={17}/></button>
         <button className="icon-button" aria-label="Zoom in" disabled={zoom >= 2.5} onClick={() => setZoom(zoom + .25)}><Plus size={17}/></button>
+        <button className="secondary" type="button" aria-pressed={selectText} onClick={() => setSelectText(value => !value)}>Select Text</button>
       </div>}
-      <div className="pdf-scroll"><canvas ref={canvas} aria-label={'Pattern page ' + current}/></div>
+      {selectText && textStatus === 'empty' && <p className="muted" role="status">No selectable text is available on this page.</p>}
+      <div className="pdf-scroll">
+        <div className="pdf-page"><canvas ref={canvas} aria-label={'Pattern page ' + current}/>
+          <div className="textLayer pdf-text-layer" ref={layer} hidden={!selectText} aria-label={'Selectable text for page ' + current}/>
+        </div>
+      </div>
     </>}
   </div>
 }

@@ -1,6 +1,6 @@
 # Stitch pattern audit
 
-The audit reviewed all 95 built-in US entries. The 49 individual techniques remain available as stitch constructions. Of 46 compound patterns, 25 now include a usable setup and repeat or a worked practice example. The remaining 21 stay in the catalog with a **Needs research** label.
+The audit reviewed all 95 built-in US entries. The 49 individual techniques remain available as stitch constructions. Of 46 compound patterns, 26 now include a usable setup and repeat or a worked practice example. The remaining 20 stay in the catalog with a **Needs research** label.
 
 Counts describe the supplied sizes or shaping rules. The Bubble Dot and Sunburst counts were checked against the row and round arithmetic. The samples were not physically crocheted as part of this update.
 
@@ -19,6 +19,7 @@ Counts describe the supplied sizes or shaping rules. The Bubble Dot and Sunburst
 - Back-loop slip stitch ribbing
 - Waffle stitch
 - Basketweave stitch
+- Alpine stitch
 - Single crochet mesh
 - Block stitch
 - Crossed double crochet rows
@@ -43,7 +44,6 @@ These entries still need a verified foundation, edge treatment, chart, or end-to
 - Stepped spike stitch pattern
 - Overlay mosaic crochet
 - Post stitch ribbing
-- Alpine stitch
 - Double crochet mesh
 - Filet crochet mesh
 - Chain arch trellis

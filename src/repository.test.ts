@@ -3,9 +3,11 @@ import { openDB } from 'idb'
 import JSZip from 'jszip'
 import { describe, expect, it } from 'vitest'
 import { makeBackup, readBackup, restoreBackup } from './backup'
-import { newPattern, newProject, newStitch, newWorkspace, stitchCategories, uid, updateCounter, type Asset, type Counter } from './model'
+import { newMaterial, newPattern, newProject, newStitch, newWorkspace, stitchCategories, uid, updateCounter, type Asset, type Counter } from './model'
 import { createRepository, openRepository } from './repository'
 import { matchesStitch, referenceStitches } from './stitch-reference'
+import { duplicateStitches, normalizeInstructions } from './stitch-input'
+import { remainingSkeins, yarnAssignments } from './yarn'
 
 function database() {
   const name = uid()
@@ -385,5 +387,108 @@ describe('related techniques and pattern audit', () => {
     ])
     expect(4 * (6 + 3 + 3 + 3)).toBe(60)
     expect(sunburst.steps?.[3]).toContain('60 stitches (24 tr, 24 dc, 12 hdc)')
+  })
+})
+
+describe('project and stitch usability', () => {
+  it('upgrades a v4 checkpoint as entered, and round-trips a separate project size', async () => {
+    const name = uid()
+    const previous = await openDB(name, 4, { upgrade(db) {
+      for (const store of ['projects', 'patterns', 'stitches', 'materials', 'assets']) db.createObjectStore(store, { keyPath: 'id' })
+    } })
+    const checkpoint = { ...newWorkspace().checkpoint, instructions: 'Existing size note', row: '12' }
+    const project = { ...newProject(), components: [{ ...newWorkspace(), id: uid(), name: 'Yoke', checkpoint }] }
+    await previous.add('projects', project)
+    previous.close()
+    const updated = createRepository(openRepository(name))
+    expect((await updated.read()).projects).toEqual([project])
+    await updated.save('projects', { ...project, patternSize: 'Version B' })
+    const imported = database().repository
+    await restoreBackup(imported, await readBackup(await makeBackup(updated)))
+    expect((await imported.read()).projects).toEqual([{ ...project, patternSize: 'Version B' }])
+  })
+
+  it('assigns yarn at project or component level and adjusts fractional stock independently with undo', async () => {
+    const { repository } = database()
+    const yarn = { ...newMaterial('Yarn'), quantity: '4', purchasedSkeins: 6 }
+    const project = { ...newProject(), materials: [yarn.id], components: [{ ...newWorkspace(), id: uid(), name: 'Sleeve' }] }
+    await repository.save('materials', yarn)
+    await repository.save('projects', project)
+    await repository.setCurrentMaterials(project.id, project.components[0].id, {
+      hookSize: '', hookBrand: '', yarnBrand: '', yarnProduct: '', yarnColor: '', yarnDyeLot: '', hookId: '', yarnId: yarn.id,
+    })
+    let data = await repository.read()
+    expect(yarnAssignments(data.projects, yarn.id)[0].locations).toEqual(['Whole project', 'Sleeve'])
+    expect(data.materials[0]).toEqual(yarn)
+    expect(remainingSkeins(data.materials[0])).toBe(4)
+    await repository.adjustYarn(yarn.id, -0.5)
+    data = await repository.read()
+    expect(data.materials[0]).toMatchObject({ remainingSkeins: 3.5, previousSkeins: 4, purchasedSkeins: 6, quantity: '4' })
+    await repository.adjustYarn(yarn.id, 'undo')
+    expect(remainingSkeins((await repository.read()).materials[0])).toBe(4)
+    await repository.adjustYarn(yarn.id, -10)
+    const changed = (await repository.read()).materials[0]
+    expect(changed.remainingSkeins).toBe(0)
+    await repository.adjustYarn(yarn.id, -1)
+    expect((await repository.read()).materials[0]).toEqual(changed)
+  })
+
+  it('matches normalized names, aliases and abbreviations without merging entries', () => {
+    const common = { ...newStitch(), name: 'Single crochet', abbreviation: 'sc', aliases: ['Practice stitch'] }
+    expect(duplicateStitches({ ...newStitch(), name: '  SINGLE    Crochet ' }, [common])).toEqual([common])
+    expect(duplicateStitches({ ...newStitch(), abbreviation: 'SC' }, [common])).toEqual([common])
+    expect(duplicateStitches({ ...newStitch(), name: 'practice stitch' }, [common])).toEqual([common])
+    expect(duplicateStitches({ ...newStitch(), aliases: ['Sc'] }, [common])).toEqual([common])
+    expect(duplicateStitches(common, [common])).toEqual([])
+  })
+
+  it('deletes custom links and stitch notes while retaining shared photos and unrelated records', async () => {
+    const { repository } = database()
+    const shared = asset('shared-photo', 'shared.webp', 'image/webp', 'shared')
+    const exclusive = asset('exclusive-photo', 'exclusive.webp', 'image/webp', 'exclusive')
+    const custom = { ...newStitch(), photos: [shared.id, exclusive.id] }
+    const other = { ...newStitch(), relatedStitchIds: [custom.id] }
+    const project = { ...newProject(), photos: [shared.id], stitches: [custom.id, other.id],
+      stitchNotes: [{ stitchId: custom.id, note: 'Remove me' }, { stitchId: other.id, note: 'Keep me' }] }
+    await repository.save('stitches', custom, [shared, exclusive])
+    await repository.save('stitches', other)
+    await repository.save('projects', project)
+    await expect(repository.deleteCustomStitch('reference-0')).rejects.toThrow('Built-in')
+    await repository.deleteCustomStitch(custom.id)
+    const data = await repository.read()
+    expect(data.stitches).toEqual([{ ...other, relatedStitchIds: [] }])
+    expect(data.projects).toEqual([{ ...project, stitches: [other.id], stitchNotes: [{ stitchId: other.id, note: 'Keep me' }] }])
+    expect(await repository.asset(shared.id)).toBeDefined()
+    expect(await repository.asset(exclusive.id)).toBeUndefined()
+  })
+
+  it('normalizes numbered, plain and mixed instructions at save time without removing stitch counts', () => {
+    expect(normalizeInstructions('1. Yarn over.\n2) Pull up a loop.\nStep 3: Pull through.')).toEqual([
+      'Yarn over.', 'Pull up a loop.', 'Pull through.',
+    ])
+    expect(normalizeInstructions('Chain 2.\nPull through.')).toEqual(['Chain 2.', 'Pull through.'])
+    expect(normalizeInstructions('1 sc in each loop.\n 2.Work across.\n\nStep 3: Turn.\n1.5 mm hook')).toEqual([
+      '1 sc in each loop.', 'Work across.', 'Turn.', '1.5 mm hook',
+    ])
+  })
+
+  it('starts with an empty project list and loads examples only by explicit request', async () => {
+    const repository = createRepository(openRepository(uid()))
+    expect((await repository.read()).projects).toHaveLength(0)
+    await repository.loadSampleProjects()
+    await repository.loadSampleProjects()
+    expect((await repository.read()).projects).toHaveLength(4)
+  })
+
+  it('adds the nine-step ring and a 29-stitch Alpine pattern with related technique', () => {
+    const ring = referenceStitches.find(stitch => stitch.id === 'reference-magic-ring')!
+    const alpine = referenceStitches.find(stitch => stitch.id === 'reference-alpine')!
+    expect(ring.steps).toHaveLength(9)
+    expect(ring.source).toContain('interweave.com')
+    expect(alpine.steps).toHaveLength(6)
+    expect(alpine.steps?.every(step => step.endsWith('29 stitches.'))).toBe(true)
+    expect(1 + 14 * 2).toBe(29)
+    expect(1 + 13 * 2 + 2).toBe(29)
+    expect(alpine).toMatchObject({ needsResearch: false, relatedStitchIds: expect.arrayContaining(['reference-fpdc']) })
   })
 })

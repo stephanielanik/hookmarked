@@ -142,12 +142,32 @@ const techniqueLinks: Record<string, string[]> = {
 export function reviseReferenceStitch(stitch: Stitch): Stitch {
   const previous = previousReferenceById.get(stitch.id)
   if (!previous || stitch.terminology !== 'US') return stitch
+  if (stitch.id === 'reference-magic-ring' && protectedFields.every(field =>
+    JSON.stringify(stitch[field]) === JSON.stringify(previous[field]))) {
+    return {
+      ...stitch, instructions: 'Use an adjustable loop to start crocheting in the round, then tighten it after the first set of stitches.',
+      steps: [
+        'Leave a tail about 4–6 inches long.',
+        'Wrap the working yarn around two fingers so it crosses over the tail and forms an adjustable loop.',
+        'Pinch where the strands cross to keep the loop from slipping.',
+        'Slide the hook under the front strand and over the back strand.',
+        'Catch the working yarn and draw a loop through the ring.',
+        'Yarn over and pull through the loop on the hook to make ch 1.',
+        'Work the stitches specified by your pattern into the ring, crocheting over both the ring and the tail.',
+        'Pull the tail to close the center.',
+        'Weave the tail through the first-round stitches to secure the ring.',
+      ],
+      tips: 'The securing chain normally does not count when starting with sc. For other starting stitches, use the setup and counting rule in your pattern.',
+      source: 'https://www.interweave.com/wp-content/uploads/Magic_or_Adjustable_Ring-1.pdf',
+      relatedStitchIds: stitch.relatedStitchIds ?? techniqueLinks[stitch.id],
+    }
+  }
   if (previous.entryType !== 'Stitch Pattern') {
     const links = techniqueLinks[stitch.id]
     return links && !stitch.relatedStitchIds && stitch.instructions === previous.instructions
       ? { ...stitch, relatedStitchIds: links } : stitch
   }
-  if (stitch.needsResearch !== undefined ||
+  if ((stitch.needsResearch !== undefined && !(stitch.id === 'reference-alpine' && stitch.needsResearch)) ||
       protectedFields.some(field => JSON.stringify(stitch[field]) !== JSON.stringify(previous[field]))) return stitch
   const patch = patternRevisions[stitch.id]
   if (!patch) return { ...stitch, needsResearch: true }

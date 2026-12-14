@@ -13,6 +13,7 @@ import { PatternView, ProjectView, tabs, type Tab } from './project'
 import { createRepository, openRepository } from './repository'
 import { StitchLibrary } from './stitch-library'
 import { followRelatedStitch, readStitchHistory } from './stitch-history'
+import { remainingSkeins, yarnAssignments } from './yarn'
 import { base, Modal, Photos, Select } from './ui'
 
 const repository = createRepository(openRepository())
@@ -98,7 +99,12 @@ function App() {
   const matches = (...values: string[]) => values.some(value => value.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
   const search = (placeholder: string) => <label className="search"><Search size={18}/><input aria-label={placeholder} placeholder={placeholder} value={query} onChange={event => setQuery(event.target.value)}/></label>
   function editStitch(stitch = newStitch()) {
-    show(stitch.name ? 'Edit stitch' : 'Add stitch', <StitchEditor stitch={stitch} save={async (value, assets) => { await repository.save('stitches', value, assets); await reload(); close() }}/>)
+    show(stitch.name ? 'Edit stitch' : 'Add stitch', <StitchEditor stitch={stitch} library={snapshot?.stitches}
+      linkedProjects={snapshot?.projects.filter(project => project.stitches.includes(stitch.id)).length}
+      onMatch={existing => go('stitches', existing.id)}
+      onDelete={stitch.name && !stitch.id.startsWith('reference-') ? async () => {
+        await repository.deleteCustomStitch(stitch.id); await reload(); go('stitches')
+      } : undefined} save={async (value, assets) => { await repository.save('stitches', value, assets); await reload(); close() }}/>)
   }
   function editMaterial(material: ReturnType<typeof newMaterial>) {
     show('Save ' + material.kind.toLowerCase(), <MaterialEditor material={material} save={async (value, assets) => { await repository.save('materials', value, assets); await reload(); close() }}/>)
@@ -128,7 +134,9 @@ function App() {
       && matches(project.name, project.type, project.description))
     content = <>{pageHead(finished ? 'Finished Gallery' : 'My Projects', finished ? 'A gallery of the things you’ve made.' : 'Every project, from first chain to final stitch.', !finished && <button className="primary" onClick={() => editProject()}><Plus size={18}/> New project</button>)}
       <div className="filters">{search('Search projects')}{!finished && <Select label="Status" value={status} values={['All statuses', ...statuses]} change={setStatus}/>}</div>
-      {projects.length ? <div className="project-grid">{projects.map(project => <ProjectCard key={project.id} project={project} repository={repository} open={() => resume(project)}/>)}</div> : <section className="empty"><FolderOpen/><h2>No matching projects</h2></section>}
+      {projects.length ? <div className="project-grid">{projects.map(project => <ProjectCard key={project.id} project={project} repository={repository} open={() => resume(project)}/>)}</div> : <section className="empty"><FolderOpen/><h2>No matching projects</h2>{!finished && !snapshot.projects.length && <button className="secondary" onClick={() => {
+        void repository.loadSampleProjects().then(reload).catch(failure => setError(String(failure)))
+      }}>Load sample projects</button>}</section>}
     </>
   } else if (location.page === 'patterns') {
     content = pattern ? <>
@@ -151,7 +159,10 @@ function App() {
     content = <>{pageHead('Yarn & Hooks', 'Keep track of the materials you have and use.', <div className="button-row"><button className="primary" onClick={() => editMaterial(newMaterial('Yarn'))}><Plus size={18}/> Add yarn</button><button className="secondary" onClick={() => editMaterial(newMaterial('Hook'))}><Plus size={18}/> Add hook</button></div>)}
       <div className="filters">{search('Search inventory')}</div>
       <div className="library-grid">{(['Yarn', 'Hook'] as const).map(kind => <section className="panel" key={kind}><h2>{kind === 'Hook' ? 'Hooks' : 'Yarn'}</h2>
-        {snapshot.materials.filter(item => item.kind === kind && matches(materialLabel(item), item.fiber, item.letter)).map(item => <article className="list-row inventory-row" key={item.id}><div><h3>{materialLabel(item)}</h3><p>{(kind === 'Yarn' ? [item.fiber, item.weight, item.colorNumber && 'Color ' + item.colorNumber, item.dyeLot && 'Lot ' + item.dyeLot, item.quantity && item.quantity + ' skeins', item.length] : [item.letter, item.material]).filter(Boolean).join(' · ')}</p>{item.notes && <p className="preserve">{item.notes}</p>}<Photos ids={item.photos} repository={repository}/></div><button className="text-button" onClick={() => editMaterial(item)}>Edit</button></article>)}
+        {snapshot.materials.filter(item => item.kind === kind && matches(materialLabel(item), item.fiber, item.letter)).map(item => <article className="list-row inventory-row" key={item.id}><div><h3>{materialLabel(item)}</h3><p>{(kind === 'Yarn' ? [item.fiber, item.weight, item.colorNumber && 'Color ' + item.colorNumber, item.dyeLot && 'Lot ' + item.dyeLot, item.length] : [item.letter, item.material]).filter(Boolean).join(' · ')}</p>{item.notes && <p className="preserve">{item.notes}</p>}{kind === 'Yarn' && <YarnUsage yarn={item} projects={snapshot.projects} open={resume} adjust={async amount => {
+          try { await repository.adjustYarn(item.id, amount); await reload() }
+          catch (failure) { setError(failure instanceof Error ? failure.message : 'Unable to update skeins.') }
+        }}/>}<Photos ids={item.photos} repository={repository}/></div><button className="text-button" onClick={() => editMaterial(item)}>Edit</button></article>)}
         {!snapshot.materials.some(item => item.kind === kind) && <p className="muted">No {kind === 'Hook' ? 'hooks' : 'yarn'} saved yet.</p>}</section>)}</div>
     </>
   }
@@ -169,4 +180,24 @@ function App() {
     {modal && <Modal title={modal.title} close={close}>{modal.content}</Modal>}
   </div>
 }
+function YarnUsage({ yarn, projects, open, adjust }: {
+  yarn: Snapshot['materials'][number]; projects: Project[]; open: (project: Project) => void
+  adjust: (amount: number | 'undo') => Promise<void>
+}) {
+  const assignments = yarnAssignments(projects, yarn.id)
+  const quantity = remainingSkeins(yarn)
+  return <div className="yarn-usage">
+    <p aria-live="polite"><strong>{quantity}</strong> skeins remaining{yarn.purchasedSkeins !== undefined && ' · Purchased ' + yarn.purchasedSkeins}</p>
+    <div className="button-row">
+      <button className="secondary" disabled={!quantity} onClick={() => void adjust(-1)}>−1 skein</button>
+      <button className="secondary" disabled={!quantity} onClick={() => void adjust(-0.5)}>−½ skein</button>
+      <button className="secondary" onClick={() => void adjust(1)}>+1 skein</button>
+      <button className="text-button" disabled={yarn.previousSkeins === undefined} onClick={() => void adjust('undo')}>Undo</button>
+    </div>
+    {assignments.length ? <ul>{assignments.map(({ project, locations }) => <li key={project.id}>
+      <button className="text-button" onClick={() => open(project)}>{project.name}</button> <small>{locations.join(', ')}</small>
+    </li>)}</ul> : <p className="muted">Unassigned</p>}
+  </div>
+}
+
 createRoot(document.getElementById('root')!).render(<App/>)

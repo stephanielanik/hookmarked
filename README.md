@@ -2,7 +2,7 @@
 
 **Right where you left off.**
 
-Hookmarked is a crochet journal for keeping project checkpoints, row counters, patterns, stitches, and materials together. The first launch includes example projects and a starter US/UK stitch dictionary. Example projects can be edited or deleted individually in their overview.
+Hookmarked is a crochet journal for keeping project checkpoints, row counters, patterns, stitches, and materials together. New installations start with an empty project list and the US stitch library. Load the optional sample projects from the empty My Projects view. Delete individual sample projects from their overview.
 
 ## Run locally
 

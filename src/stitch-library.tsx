@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, BookOpen, Plus, Search, Star } from 'lucide-react'
 import { safeUrl, stitchCategories, stitchDifficulties, stitchTypes, type Stitch } from './model'
 import type { Repository } from './repository'
+import { instructionSummary } from './stitch-input'
 import { matchesStitch } from './stitch-reference'
 import type { StitchHistory } from './stitch-history'
 import { Photos, Select } from './ui'
@@ -75,11 +76,12 @@ export function StitchLibrary({ stitches, selectedId, repository, open, openRela
       {notice}
       {selected.needsResearch && <p className="notice"><strong>Needs research</strong> Construction overview. A verified start-to-finish pattern is still pending.</p>}
       <article className="panel stitch-detail">
-        <h2>{selected.entryType === 'Stitch Pattern' ? 'How the pattern works' : 'How to work the stitch'}</h2><p className="preserve">{selected.instructions}</p>
+        <h2>{selected.entryType === 'Stitch Pattern' ? 'How the pattern works' : 'How to work the stitch'}</h2>{instructionSummary(selected) && <p className="preserve">{instructionSummary(selected)}</p>}
         {selected.steps?.length ? <ol>{selected.steps.map((step, index) => <li key={index}>{step}</li>)}</ol> : null}
         {([['Stitch multiple', selected.multiple], ['Row or round repeat', selected.repeat], ['Turning chain', selected.turningChain],
           ['Tips and common mistakes', selected.tips], ['Personal notes', selected.notes], ['Also known as', selected.aliases?.join(', ')]]).map(([label, value]) =>
           value && <div className="checkpoint-note" key={label}><h3>{label}</h3><p className="preserve">{value}</p></div>)}
+        {selected.patternReference && <p className="muted">{selected.patternReference.name} · Page {selected.patternReference.page}</p>}
         <Photos ids={selected.photos} repository={repository}/>
         {(tutorial || source) && <div className="button-row stitch-links">{tutorial && <a href={tutorial} target="_blank" rel="noreferrer">Tutorial <ArrowRight size={15}/></a>}
           {source && <a href={source} target="_blank" rel="noreferrer">Reference <ArrowRight size={15}/></a>}</div>}

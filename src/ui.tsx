@@ -13,12 +13,12 @@ export function Modal({ title, close, children }: { title: string; close: () => 
     {children}
   </dialog>
 }
-export function Field({ label, value, change, type = 'text', required = false }: {
-  label: string; value: string; change: (value: string) => void; type?: string; required?: boolean
+export function Field({ label, value, change, type = 'text', required = false, step }: {
+  label: string; value: string; change: (value: string) => void; type?: string; required?: boolean; step?: string
 }) {
   return <label className="field">{label}{type === 'textarea'
     ? <textarea value={value} required={required} onChange={event => change(event.target.value)}/>
-    : <input value={value} type={type} min={type === 'number' ? 0 : undefined} required={required} onChange={event => change(event.target.value)}/>}</label>
+    : <input value={value} type={type} min={type === 'number' ? 0 : undefined} step={step} required={required} onChange={event => change(event.target.value)}/>}</label>
 }
 export function Select({ label, value, values, change }: {
   label: string; value: string; values: readonly (string | { value: string; label: string })[]; change: (value: string) => void

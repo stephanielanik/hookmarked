@@ -3,15 +3,33 @@ import { ArrowLeft, Bookmark, BookOpen, Check, ExternalLink, Hash, Minus, Pencil
 import { CheckpointEditor, ComponentEditor, CounterEditor, CurrentMaterialsEditor, MarkerEditor, materialLabel, MaterialLinks, ProjectStitchNoteEditor, ProjectStitchPicker, StitchEditor } from './editors'
 import { newStitch, safeUrl, type Asset, type Component, type Counter, type CurrentMaterials, type Pattern, type Project, type Snapshot } from './model'
 import type { Repository } from './repository'
+import { instructionSummary } from './stitch-input'
+import type { PdfSelection } from './pdf-selection'
 import { dateLabel, Photos, ProjectImage, Select, Status, Upload } from './ui'
 
 const PdfReader = lazy(() => import('./pdf'))
 export type ShowModal = (title: string, content: ReactNode) => void
 
-export function PatternView({ pattern, repository, save, show, aside }: {
-  pattern: Pattern; repository: Repository; save: (pattern: Pattern) => Promise<void>; show: ShowModal; aside?: ReactNode
+export function PatternView({ pattern, repository, save, show, aside, addFromSelection }: {
+  pattern: Pattern; repository: Repository; save: (pattern: Pattern) => Promise<void>; show: ShowModal; aside?: ReactNode; addFromSelection?: (selection: PdfSelection) => void
 }) {
   const [page, setPage] = useState(pattern.page || 1)
+  const [selected, setSelected] = useState<PdfSelection>()
+  const [copyStatus, setCopyStatus] = useState('')
+  const selectionActions = pattern.type === 'PDF' && <section className="panel pdf-selection-actions">
+    <h2>Pattern text</h2>
+    {selected ? <p>Selection from page {selected.page}</p> : <p className="muted">Use Select Text in the reader, then highlight the instructions you want.</p>}
+    <div className="button-row">
+      {addFromSelection && <button className="secondary" disabled={!selected} onClick={() => selected && addFromSelection(selected)}>Add Stitch from Selection</button>}
+      <button className="text-button" disabled={!selected} onClick={() => {
+        if (!selected) return
+        if (!navigator.clipboard) { setCopyStatus('Use the browser’s Copy command on the text selection.'); return }
+        void navigator.clipboard.writeText(selected.text).then(() => setCopyStatus('Copied selected text.'))
+          .catch(() => setCopyStatus('Use the browser’s Copy command on the text selection.'))
+      }}>Copy Selected Text</button>
+    </div>
+    {copyStatus && <p role="status">{copyStatus}</p>}
+  </section>
   const [error, setError] = useState('')
   const changePage = (next: number) => {
     setPage(next)
@@ -25,10 +43,11 @@ export function PatternView({ pattern, repository, save, show, aside }: {
     <section className="panel"><div className="section-head"><div><h2>{pattern.name}</h2><p className="muted">{[pattern.type, pattern.designer, pattern.publication].filter(Boolean).join(' · ')}</p></div>
       {pattern.type === 'Website' && safeUrl(pattern.url) && <a href={safeUrl(pattern.url)} target="_blank" rel="noreferrer" className="secondary">Open website <ExternalLink size={16}/></a>}</div>
       {pattern.notes && <p className="preserve">{pattern.notes}</p>}
-      {pattern.type === 'PDF' && pattern.fileId && <Suspense fallback={<p>Loading reader…</p>}><PdfReader key={pattern.fileId} repository={repository} id={pattern.fileId} page={page} change={changePage}/></Suspense>}
+      {pattern.type === 'PDF' && pattern.fileId && <Suspense fallback={<p>Loading reader…</p>}><PdfReader key={pattern.fileId} repository={repository} id={pattern.fileId} page={page} change={changePage} onSelection={setSelected}/></Suspense>}
       {error && <p role="alert" className="notice error">{error}</p>}
       {pattern.type === 'Printed' && <Photos ids={pattern.photos} repository={repository}/>}
     </section>
+    {!aside && selectionActions}
     <section className="panel"><div className="section-head"><h2>Bookmarks & page notes</h2><button className="secondary" onClick={() => markerForm()}><Plus size={17}/> Add bookmark</button></div>
       {pattern.markers.length === 0 && <p className="muted">Save a page or section you want to return to.</p>}
       {pattern.markers.map(marker => <div className="list-row" key={marker.id}><div><strong>{marker.section || (marker.page ? 'Page ' + marker.page : 'Pattern note')}</strong>{marker.section && marker.page && <p className="muted">Page {marker.page}</p>}{marker.note && <p className="preserve">{marker.note}</p>}</div><div className="button-row">
@@ -39,7 +58,7 @@ export function PatternView({ pattern, repository, save, show, aside }: {
         }}>Remove</button>
       </div></div>)}
     </section>
-  </div>{aside && <aside>{aside}</aside>}</div>
+  </div>{aside && <aside>{aside}{selectionActions}</aside>}</div>
 }
 
 export const tabs = ['Overview', 'Pattern', 'Counters', 'Stitch Notes', 'Yarn & Hooks', 'Photos'] as const
@@ -62,6 +81,13 @@ export function ProjectView({ project, tab, snapshot, repository, setTab, save, 
   const materials = snapshot.materials.filter(item => workspace.materials.includes(item.id))
   const libraryStitches = snapshot.stitches.filter(stitch => stitch.terminology === 'US')
   const stitches = libraryStitches.filter(item => project.stitches.includes(item.id))
+  const linkStitch = async (id: string) => { await repository.linkStitch(project.id, id); await finishEdit() }
+  const createStitch = (selection?: PdfSelection) => show(selection ? 'Add Stitch from Selection' : 'Create a library stitch',
+    <StitchEditor stitch={{
+      ...newStitch(), instructions: selection?.text ?? '',
+      patternReference: pattern && selection ? { patternId: pattern.id, name: pattern.name, page: selection.page } : undefined,
+    }} button="Save and link stitch" library={libraryStitches} onMatch={existing => linkStitch(existing.id)}
+      save={async (stitch, assets) => { await repository.linkStitch(project.id, stitch, assets); await finishEdit() }}/>)
   const updateWorkspace = (changes: Partial<Pick<Workspace, 'checkpoint' | 'counters' | 'materials'>>) =>
     save(component ? { ...project, ...(changes.checkpoint ? { activeComponentId: component.id } : {}), components: project.components.map(item => item.id === component.id ? { ...item, ...changes } : item) } : { ...project, ...(changes.checkpoint ? { activeComponentId: undefined } : {}), ...changes })
   const checkpointForm = (quick: boolean) => show(quick ? 'Put this project away' : 'Edit resumption checkpoint', <CheckpointEditor quick={quick} checkpoint={checkpoint} save={value => updateWorkspace({ checkpoint: value })}/>)
@@ -102,23 +128,18 @@ export function ProjectView({ project, tab, snapshot, repository, setTab, save, 
         <div className="button-row"><button className="primary" onClick={() => checkpointForm(true)}><Bookmark size={18}/> Put this project away</button><button className="secondary" onClick={() => setTab('Counters')}><Hash size={18}/> Counters</button></div>
       </section>
       <section className="panel"><h2>Project details</h2><dl className="details">
-        {[['Project type', project.type], ['Started', project.start && dateLabel(project.start)], ['Completed', project.completed && dateLabel(project.completed)], ['Measurements', project.measurements], ['Pattern', pattern?.name]].map(([label, value]) => value && <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+        {[['Project type', project.type], ['Started', project.start && dateLabel(project.start)], ['Completed', project.completed && dateLabel(project.completed)], ['Pattern Size / Variant', project.patternSize], ['Measurements', project.measurements], ['Pattern', pattern?.name]].map(([label, value]) => value && <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
         {project.modifications && <div className="checkpoint-note"><strong>Modifications</strong><p className="preserve">{project.modifications}</p></div>}
         {project.notes && <div className="checkpoint-note"><strong>Personal notes</strong><p className="preserve">{project.notes}</p></div>}<button className="text-button danger" onClick={remove}>Delete project</button></section>
     </>}
     {tab === 'Counters' && counters}
     {tab === 'Pattern' && <><div className="section-head pattern-link"><span>{checkpoint.page ? 'Checkpoint page ' + checkpoint.page : ''}</span><button className="secondary" onClick={associatePattern}><BookOpen size={17}/> {pattern ? 'Change pattern' : 'Link a pattern'}</button></div>
-      {pattern ? <PatternView key={pattern.id} pattern={pattern} repository={repository} save={savePattern} show={show} aside={pattern.type === 'PDF' ? counters : undefined}/> : <section className="empty"><BookOpen/><h2>No pattern linked</h2><p>Choose a saved PDF, website, or printed pattern from your library.</p></section>}
+      {pattern ? <PatternView key={pattern.id + pattern.fileId} pattern={pattern} repository={repository} save={savePattern} show={show} aside={pattern.type === 'PDF' ? counters : undefined} addFromSelection={createStitch}/> : <section className="empty"><BookOpen/><h2>No pattern linked</h2><p>Choose a saved PDF, website, or printed pattern from your library.</p></section>}
     </>}
     {tab === 'Stitch Notes' && <section className="panel">
       <div className="section-head"><h2>Stitch notes</h2><button className="secondary" onClick={() => show('Add Stitch',
         <ProjectStitchPicker stitches={libraryStitches.filter(stitch => !project.stitches.includes(stitch.id))}
-          link={async id => { await repository.linkStitch(project.id, id); await finishEdit() }}
-          create={() => show('Create a library stitch',
-            <StitchEditor stitch={newStitch()} button="Save and link stitch" save={async (stitch, assets) => {
-              await repository.linkStitch(project.id, stitch, assets)
-              await finishEdit()
-            }}/>)}/>)}>
+          link={linkStitch} create={() => createStitch()}/>)}>
         <Plus size={18}/> Add Stitch
       </button></div>
       {snapshot.stitches.some(stitch => stitch.terminology !== 'US' && project.stitches.includes(stitch.id)) &&
@@ -129,7 +150,9 @@ export function ProjectView({ project, tab, snapshot, repository, setTab, save, 
         const tutorial = safeUrl(stitch.tutorial)
         return <article key={stitch.id} className="list-row"><div>
           <h3>{stitch.name}{stitch.abbreviation ? ' · US ' + stitch.abbreviation : ''}</h3>
-          <p className="preserve">{stitch.instructions}</p>
+          {instructionSummary(stitch) && <p className="preserve">{instructionSummary(stitch)}</p>}
+          {stitch.steps?.length ? <ol>{stitch.steps.map((step, index) => <li key={index}>{step}</li>)}</ol> : null}
+          {stitch.patternReference && <p className="muted">{stitch.patternReference.name} · Page {stitch.patternReference.page}</p>}
           {stitch.notes && <p className="preserve">{stitch.notes}</p>}
           {tutorial && <a href={tutorial} target="_blank" rel="noreferrer">Tutorial <ExternalLink size={14}/></a>}
           <Photos ids={stitch.photos} repository={repository}/>

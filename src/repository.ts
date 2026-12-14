@@ -1,6 +1,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import { assetIds, recordSchemas, safeUrl, updateCounter, withCurrentMaterials, type CurrentMaterials, type Pattern, type Project, type Asset, type Collection, type Snapshot, type Stitch } from './model'
 import { exampleProjects } from './seed'
+import { remainingSkeins } from './yarn'
 import { enrichLegacyStitch, normalizeStitchText, pristineReference, referenceStitches, reviseReferenceStitch } from './stitch-reference'
 
 interface HookmarkedDB extends DBSchema {
@@ -18,6 +19,9 @@ export interface Repository {
   asset(id: string): Promise<Asset | undefined>
   save<K extends Collection>(collection: K, record: Snapshot[K][number], assets?: Asset[]): Promise<void>
   createProjectWithPattern(project: Project, pattern: Pattern, projectAssets: Asset[], patternAssets: Asset[]): Promise<void>
+  loadSampleProjects(): Promise<void>
+  adjustYarn(id: string, amount: number | 'undo'): Promise<void>
+  deleteCustomStitch(id: string): Promise<void>
   updateStitchActivity(id: string, activity: { favorite: boolean } | { viewedAt: string }): Promise<void>
   linkStitch(projectId: string, stitch: string | Stitch, assets?: Asset[]): Promise<void>
   setProjectStitchNote(projectId: string, stitchId: string, note: string | null): Promise<void>
@@ -30,13 +34,10 @@ export interface Repository {
 }
 
 export function openRepository(name = 'hookmarked', seed = true) {
-  return openDB<HookmarkedDB>(name, 4, {
+  return openDB<HookmarkedDB>(name, 5, {
     upgrade(db, oldVersion, _newVersion, tx) {
       if (oldVersion < 1) {
         for (const store of stores) db.createObjectStore(store, { keyPath: 'id' })
-        if (seed) {
-          for (const project of exampleProjects()) void tx.objectStore('projects').add(project)
-        }
       }
       void (async () => {
         try {
@@ -47,7 +48,7 @@ export function openRepository(name = 'hookmarked', seed = true) {
               await cursor.update({ ...project, quick: project.quick ?? false, easy: project.easy ?? false, nearly: project.nearly ?? false })
             }
           }
-          if (seed && oldVersion < 4) {
+          if (seed && oldVersion < 5) {
             const library = tx.objectStore('stitches')
             const stored = await library.getAll()
             const ids = new Set(stored.map(stitch => stitch.id))
@@ -142,6 +143,49 @@ export function createRepository(database: Promise<IDBPDatabase<HookmarkedDB>>):
         throw error
       }
     },
+    async loadSampleProjects() {
+      const tx = (await database).transaction('projects', 'readwrite')
+      for (const project of exampleProjects()) {
+        if (!await tx.store.getKey(project.id)) await tx.store.add(project)
+      }
+      await tx.done
+    },
+    async adjustYarn(id, amount) {
+      if (amount !== 'undo' && (!Number.isFinite(amount) || amount === 0)) throw new Error('Enter a valid skein adjustment.')
+      const tx = (await database).transaction('materials', 'readwrite')
+      const yarn = await tx.store.get(id)
+      if (!yarn || yarn.kind !== 'Yarn') { await tx.done; throw new Error('This yarn is no longer available.') }
+      const before = remainingSkeins(yarn)
+      const next = amount === 'undo' ? yarn.previousSkeins : Number(Math.max(0, before + amount).toFixed(6))
+      if (next !== undefined && Number.isFinite(next) && next !== before) {
+        await tx.store.put({ ...yarn, remainingSkeins: next, previousSkeins: amount === 'undo' ? undefined : before })
+      }
+      await tx.done
+    },
+    async deleteCustomStitch(id) {
+      if (id.startsWith('reference-')) throw new Error('Built-in references cannot be deleted.')
+      const tx = (await database).transaction(stores, 'readwrite')
+      const library = tx.objectStore('stitches')
+      const target = await library.get(id)
+      if (!target) { await tx.done; return }
+      const [projects, patterns, stitches, materials] = await Promise.all([
+        tx.objectStore('projects').getAll(), tx.objectStore('patterns').getAll(), library.getAll(), tx.objectStore('materials').getAll(),
+      ])
+      const remaining = stitches.filter(stitch => stitch.id !== id)
+      const used = assetIds({ projects, patterns, stitches: remaining, materials })
+      const changedProjects = projects.filter(project => project.stitches.includes(id) || project.stitchNotes?.some(note => note.stitchId === id))
+      await Promise.all([
+        library.delete(id),
+        ...remaining.filter(stitch => stitch.relatedStitchIds?.includes(id)).map(stitch =>
+          library.put({ ...stitch, relatedStitchIds: stitch.relatedStitchIds?.filter(link => link !== id) })),
+        ...changedProjects.map(project => tx.objectStore('projects').put({
+          ...project, stitches: project.stitches.filter(stitchId => stitchId !== id),
+          stitchNotes: project.stitchNotes?.filter(note => note.stitchId !== id),
+        })),
+        ...target.photos.filter(photo => !used.has(photo)).map(photo => tx.objectStore('assets').delete(photo)),
+        tx.done,
+      ])
+    },
     async updateStitchActivity(id, activity) {
       const tx = (await database).transaction('stitches', 'readwrite')
       const stitch = await tx.store.get(id)
@@ -190,6 +234,7 @@ export function createRepository(database: Promise<IDBPDatabase<HookmarkedDB>>):
       if (!workspace) throw new Error('This project or component no longer exists.')
     },
     async remove(collection, id) {
+      if (collection === 'stitches') throw new Error('Use deleteCustomStitch for stitch records.')
       const tx = (await database).transaction(stores, 'readwrite')
       await tx.objectStore(collection).delete(id)
       const [projects, patterns, stitches, materials, keys] = await Promise.all([
