@@ -104,7 +104,7 @@ function App() {
   let content: ReactNode
   if (!snapshot) content = <p role="status">Opening your crochet journal…</p>
   else if (location.page === 'home') content = <Dashboard projects={snapshot.projects} repository={repository} resume={resume} counters={showCounters} pick={showPick} add={() => editProject()} all={() => go('projects')} finished={() => go('finished')}/>
-  else if (location.page === 'projects' && project) content = <ProjectView key={project.id} project={project} tab={location.tab ?? 'Overview'} snapshot={snapshot} repository={repository} setTab={tab => go('projects', project.id, tab)} save={saveProject} saveMaterials={async (component, materials) => { await repository.setCurrentMaterials(project.id, component, materials); await reload(); close() }} savePattern={savePattern} show={show}
+  else if (location.page === 'projects' && project) content = <ProjectView key={project.id} project={project} tab={location.tab ?? 'Overview'} snapshot={snapshot} repository={repository} setTab={tab => go('projects', project.id, tab)} save={saveProject} saveMaterials={async (component, materials) => { await repository.setCurrentMaterials(project.id, component, materials); await reload(); close() }} savePattern={savePattern} show={show} finishEdit={async () => { await reload(); close() }}
     count={(component, counter, action) => { void repository.count(project.id, component, counter, action).then(reload).catch(error => setError(error.message)) }}
     edit={() => editProject(project)} remove={() => {
       if (confirm('Delete “' + project.name + '” and its checkpoints, counters, and photos?')) {

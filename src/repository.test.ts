@@ -3,7 +3,7 @@ import { openDB } from 'idb'
 import JSZip from 'jszip'
 import { describe, expect, it } from 'vitest'
 import { makeBackup, readBackup, restoreBackup } from './backup'
-import { newPattern, newProject, newWorkspace, uid, updateCounter, type Asset, type Counter } from './model'
+import { newPattern, newProject, newStitch, newWorkspace, uid, updateCounter, type Asset, type Counter } from './model'
 import { createRepository, openRepository } from './repository'
 
 function database() {
@@ -182,5 +182,65 @@ describe('integrated project setup', () => {
     const restored = database().repository
     await restoreBackup(restored, await readBackup(await makeBackup(repository)))
     expect((await restored.read()).projects).toEqual([stored])
+  })
+})
+
+describe('project stitch links', () => {
+  it('creates a global stitch with its photo and allows other projects to reuse it', async () => {
+    const { repository } = database()
+    const first = { ...newProject(), name: 'First', notes: 'Project notes', stitches: ['older'], counters: [counter] }
+    first.checkpoint.row = '38'
+    const second = newProject()
+    await repository.save('projects', first)
+    await repository.save('projects', second)
+    const photo = asset('stitch-photo', 'step.webp', 'image/webp', 'step bytes')
+    const stitch = { ...newStitch(), name: 'Twisted loop', abbreviation: 'tl', terminology: 'UK' as const,
+      instructions: 'Twist before pulling through.', notes: 'Shared reminder', photos: [photo.id] }
+    await repository.linkStitch(first.id, stitch, [photo])
+    await Promise.all([repository.linkStitch(second.id, stitch.id), repository.linkStitch(second.id, stitch.id)])
+    const snapshot = await repository.read()
+    expect(snapshot.stitches).toEqual([stitch])
+    expect(snapshot.projects.find(project => project.id === first.id)).toEqual({ ...first, stitches: ['older', stitch.id] })
+    expect(snapshot.projects.find(project => project.id === second.id)?.stitches).toEqual([stitch.id])
+    expect(await (await repository.asset(photo.id))?.data.text()).toBe('step bytes')
+  })
+
+  it('keeps notes on one project and leaves shared instructions and other links intact', async () => {
+    const { repository } = database()
+    const stitch = { ...newStitch(), notes: 'Library note' }
+    const first = newProject()
+    const second = newProject()
+    await repository.save('stitches', stitch)
+    for (const project of [first, second]) {
+      await repository.save('projects', project)
+      await repository.linkStitch(project.id, stitch.id)
+    }
+    await repository.setProjectStitchNote(first.id, stitch.id, 'Use a larger hook here.')
+    const target = database().repository
+    await restoreBackup(target, await readBackup(await makeBackup(repository)))
+    let snapshot = await target.read()
+    expect(snapshot.projects.find(project => project.id === first.id)?.stitchNotes).toEqual([
+      { stitchId: stitch.id, note: 'Use a larger hook here.' },
+    ])
+    expect(snapshot.projects.find(project => project.id === second.id)?.stitchNotes).toBeUndefined()
+    await target.setProjectStitchNote(first.id, stitch.id, null)
+    snapshot = await target.read()
+    expect(snapshot.projects.find(project => project.id === first.id)).toMatchObject({ stitches: [], stitchNotes: [] })
+    expect(snapshot.projects.find(project => project.id === second.id)?.stitches).toEqual([stitch.id])
+    expect(snapshot.stitches).toEqual([stitch])
+  })
+
+  it('rolls back creation and association if a photo write fails', async () => {
+    const { repository } = database()
+    const photo = asset('occupied', 'original.webp', 'image/webp', 'original bytes')
+    const project = { ...newProject(), photos: [photo.id] }
+    const stitch = { ...newStitch(), photos: [photo.id] }
+    await repository.save('projects', project, [photo])
+    await expect(repository.linkStitch(project.id, stitch, [photo])).rejects.toThrow()
+    await expect(repository.linkStitch(project.id, stitch.id)).rejects.toThrow('no longer in the library')
+    const snapshot = await repository.read()
+    expect(snapshot.projects).toEqual([project])
+    expect(snapshot.stitches).toHaveLength(0)
+    expect(await (await repository.asset(photo.id))?.data.text()).toBe('original bytes')
   })
 })

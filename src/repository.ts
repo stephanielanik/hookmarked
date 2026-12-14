@@ -1,5 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
-import { assetIds, recordSchemas, safeUrl, updateCounter, withCurrentMaterials, type CurrentMaterials, type Pattern, type Project, type Asset, type Collection, type Snapshot } from './model'
+import { assetIds, recordSchemas, safeUrl, updateCounter, withCurrentMaterials, type CurrentMaterials, type Pattern, type Project, type Asset, type Collection, type Snapshot, type Stitch } from './model'
 import { exampleProjects, referenceStitches } from './seed'
 
 interface HookmarkedDB extends DBSchema {
@@ -17,6 +17,8 @@ export interface Repository {
   asset(id: string): Promise<Asset | undefined>
   save<K extends Collection>(collection: K, record: Snapshot[K][number], assets?: Asset[]): Promise<void>
   createProjectWithPattern(project: Project, pattern: Pattern, projectAssets: Asset[], patternAssets: Asset[]): Promise<void>
+  linkStitch(projectId: string, stitch: string | Stitch, assets?: Asset[]): Promise<void>
+  setProjectStitchNote(projectId: string, stitchId: string, note: string | null): Promise<void>
   setCurrentMaterials(projectId: string, componentId: string, materials: CurrentMaterials): Promise<void>
   remove(collection: Collection, id: string): Promise<void>
   count(project: string, component: string, counter: string, action: '+' | '-' | 'undo'): Promise<void>
@@ -121,6 +123,36 @@ export function createRepository(database: Promise<IDBPDatabase<HookmarkedDB>>):
         await tx.done.catch(() => {})
         throw error
       }
+    },
+    async linkStitch(projectId, stitch, assets = []) {
+      const definition = typeof stitch === 'string' ? undefined : recordSchemas.stitches.parse(stitch)
+      const stitchId = typeof stitch === 'string' ? stitch : stitch.id
+      const tx = (await database).transaction(['projects', 'stitches', 'assets'], 'readwrite')
+      const projects = tx.objectStore('projects')
+      const library = tx.objectStore('stitches')
+      const project = await projects.get(projectId)
+      if (!project) { await tx.done; throw new Error('This project no longer exists.') }
+      if (project.stitches.includes(stitchId)) { await tx.done; return }
+      if (!definition && !await library.getKey(stitchId)) {
+        await tx.done
+        throw new Error('This stitch is no longer in the library.')
+      }
+      const writes = definition
+        ? [library.add(definition), ...assets.map(asset => tx.objectStore('assets').add(asset))]
+        : []
+      await Promise.all([...writes, projects.put({ ...project, stitches: [...project.stitches, stitchId] }), tx.done])
+    },
+    async setProjectStitchNote(projectId, stitchId, note) {
+      const tx = (await database).transaction('projects', 'readwrite')
+      const project = await tx.store.get(projectId)
+      if (!project?.stitches.includes(stitchId)) { await tx.done; throw new Error('This stitch is no longer linked.') }
+      const stitchNotes = (project.stitchNotes ?? []).filter(item => item.stitchId !== stitchId)
+      if (note?.trim()) stitchNotes.push({ stitchId, note })
+      await tx.store.put({
+        ...project, stitchNotes,
+        stitches: note === null ? project.stitches.filter(id => id !== stitchId) : project.stitches,
+      })
+      await tx.done
     },
     async setCurrentMaterials(projectId, componentId, materials) {
       const tx = (await database).transaction('projects', 'readwrite')

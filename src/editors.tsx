@@ -156,15 +156,42 @@ export function MarkerEditor({ marker, page, save }: { marker?: Pattern['markers
   const [draft, set] = useState(marker ?? { id: uid(), page, section: '', note: '' })
   return <Form save={() => save(draft)}><Field label="Page" value={draft.page} change={page => set({ ...draft, page })}/><Field label="Section or bookmark name" value={draft.section} change={section => set({ ...draft, section })}/><Field label="Page notes" value={draft.note} type="textarea" change={note => set({ ...draft, note })}/></Form>
 }
-export function StitchEditor({ stitch, save }: { stitch: Stitch; save: (stitch: Stitch, assets: Asset[]) => Promise<void> }) {
+export function StitchEditor({ stitch, save, button }: { stitch: Stitch; save: (stitch: Stitch, assets: Asset[]) => Promise<void>; button?: string }) {
   const [draft, set] = useState(stitch)
   const [assets, setAssets] = useState<Asset[]>([])
   const field = (key: 'name' | 'abbreviation' | 'instructions' | 'tutorial' | 'notes', label: string, type?: string) =>
     <Field label={label} type={type} required={key === 'name' || key === 'instructions'} value={draft[key]} change={value => set({ ...draft, [key]: value })}/>
-  return <Form save={() => save({ ...draft, photos: [...draft.photos, ...assets.map(asset => asset.id)] }, assets)}>
+  return <Form button={button} save={async () => {
+    const name = draft.name.trim()
+    if (!name || !draft.instructions.trim()) throw new Error('Enter a stitch name and instructions.')
+    await save({ ...draft, name, photos: [...draft.photos, ...assets.map(asset => asset.id)] }, assets)
+  }}>
     {field('name', 'Stitch name')}<div className="form-grid">{field('abbreviation', 'Abbreviation')}<Select label="Terminology" value={draft.terminology} values={['US', 'UK']} change={terminology => set({ ...draft, terminology: terminology as Stitch['terminology'] })}/></div>
     {field('instructions', 'Written instructions', 'textarea')}{field('tutorial', 'Tutorial URL', 'url')}{field('notes', 'Personal notes', 'textarea')}
     <Upload label={assets.length ? assets.length + ' photos selected' : 'Add stitch photographs'} accept="image/*" multiple change={setAssets}/>
+  </Form>
+}
+export function ProjectStitchPicker({ stitches, link, create }: {
+  stitches: Stitch[]; link: (id: string) => Promise<void>; create: () => void
+}) {
+  const [id, setId] = useState('')
+  return <>
+    {stitches.length > 0 && <Form button="Link stitch" save={async () => {
+      if (!id) throw new Error('Choose a stitch from the library.')
+      await link(id)
+    }}>
+      <Select label="Existing stitch" value={id} change={setId} values={[
+        { value: '', label: 'Choose a stitch' },
+        ...stitches.map(stitch => ({ value: stitch.id, label: [stitch.name, stitch.terminology, stitch.abbreviation].filter(Boolean).join(' · ') })),
+      ]}/>
+    </Form>}
+    <div className="form-body"><button className="secondary" onClick={create}>Create a new stitch</button></div>
+  </>
+}
+export function ProjectStitchNoteEditor({ note, save }: { note: string; save: (note: string) => Promise<void> }) {
+  const [draft, setDraft] = useState(note)
+  return <Form button="Save project note" save={() => save(draft)}>
+    <Field label="Project note" type="textarea" value={draft} change={setDraft}/>
   </Form>
 }
 export function MaterialEditor({ material, save }: { material: Material; save: (material: Material, assets: Asset[]) => Promise<void> }) {

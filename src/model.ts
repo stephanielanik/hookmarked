@@ -33,7 +33,7 @@ export const componentSchema = workspace.extend({ id, name: words })
 export const projectSchema = workspace.extend({
   id, name: words, description: words, status: z.enum(statuses), type: words,
   start: words, completed: words, measurements: words, notes: words, modifications: words,
-  patternId: words, photos: ids, stitches: ids, components: z.array(componentSchema),
+  patternId: words, photos: ids, stitches: ids, stitchNotes: z.array(z.object({ stitchId: id, note: words })).optional(), components: z.array(componentSchema),
   activeComponentId: id.optional(), effort: words, time: words, quick: z.boolean(), easy: z.boolean(), nearly: z.boolean(),
   illustration: z.enum(['blanket', 'cardigan', 'cushion', 'tote']).optional(),
 })

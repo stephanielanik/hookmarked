@@ -1,9 +1,9 @@
 import { lazy, Suspense, useState, type ReactNode } from 'react'
 import { ArrowLeft, Bookmark, BookOpen, Check, ExternalLink, Hash, Minus, Pencil, Plus, RotateCcw } from 'lucide-react'
-import { CheckpointEditor, ComponentEditor, CounterEditor, CurrentMaterialsEditor, MarkerEditor, materialLabel, MaterialLinks } from './editors'
-import { safeUrl, type Asset, type Component, type Counter, type CurrentMaterials, type Pattern, type Project, type Snapshot } from './model'
+import { CheckpointEditor, ComponentEditor, CounterEditor, CurrentMaterialsEditor, MarkerEditor, materialLabel, MaterialLinks, ProjectStitchNoteEditor, ProjectStitchPicker, StitchEditor } from './editors'
+import { newStitch, safeUrl, type Asset, type Component, type Counter, type CurrentMaterials, type Pattern, type Project, type Snapshot } from './model'
 import type { Repository } from './repository'
-import { Checks, dateLabel, Photos, ProjectImage, Select, Status, Upload } from './ui'
+import { dateLabel, Photos, ProjectImage, Select, Status, Upload } from './ui'
 
 const PdfReader = lazy(() => import('./pdf'))
 export type ShowModal = (title: string, content: ReactNode) => void
@@ -46,12 +46,12 @@ export const tabs = ['Overview', 'Pattern', 'Counters', 'Stitch Notes', 'Yarn & 
 export type Tab = typeof tabs[number]
 type Workspace = Project | Component
 
-export function ProjectView({ project, tab, snapshot, repository, setTab, save, saveMaterials, savePattern, count, edit, remove, back, show, associatePattern }: {
+export function ProjectView({ project, tab, snapshot, repository, setTab, save, saveMaterials, savePattern, count, edit, remove, back, show, associatePattern, finishEdit }: {
   project: Project; tab: Tab; snapshot: Snapshot; repository: Repository; setTab: (tab: Tab) => void;
   save: (project: Project, assets?: Asset[]) => Promise<void>; savePattern: (pattern: Pattern) => Promise<void>;
   saveMaterials: (componentId: string, materials: CurrentMaterials) => Promise<void>;
   count: (componentId: string, counterId: string, action: '+' | '-' | 'undo') => void;
-  edit: () => void; remove: () => void; back: () => void; show: ShowModal; associatePattern: () => void
+  edit: () => void; remove: () => void; back: () => void; show: ShowModal; associatePattern: () => void; finishEdit: () => Promise<void>
 }) {
   const [componentId, setComponentId] = useState(project.activeComponentId ?? '')
   const [error, setError] = useState('')
@@ -109,9 +109,41 @@ export function ProjectView({ project, tab, snapshot, repository, setTab, save, 
     {tab === 'Pattern' && <><div className="section-head pattern-link"><span>{checkpoint.page ? 'Checkpoint page ' + checkpoint.page : ''}</span><button className="secondary" onClick={associatePattern}><BookOpen size={17}/> {pattern ? 'Change pattern' : 'Link a pattern'}</button></div>
       {pattern ? <PatternView key={pattern.id} pattern={pattern} repository={repository} save={savePattern} show={show} aside={pattern.type === 'PDF' ? counters : undefined}/> : <section className="empty"><BookOpen/><h2>No pattern linked</h2><p>Choose a saved PDF, website, or printed pattern from your library.</p></section>}
     </>}
-    {tab === 'Stitch Notes' && <section className="panel"><h2>Stitch notes</h2>{!snapshot.stitches.length && <p className="muted">Add stitches from the Stitch Library first.</p>}
-      <Checks label="Linked stitches" options={snapshot.stitches.map(stitch => ({ id: stitch.id, name: stitch.name + ' (' + stitch.terminology + ')' }))} values={project.stitches} change={values => trySave(save({ ...project, stitches: values }))}/>
-      {stitches.map(stitch => <article key={stitch.id} className="list-row"><div><h3>{stitch.name} · {stitch.terminology} {stitch.abbreviation}</h3><p className="preserve">{stitch.instructions}</p>{stitch.notes && <p className="preserve">{stitch.notes}</p>}<Photos ids={stitch.photos} repository={repository}/></div></article>)}
+    {tab === 'Stitch Notes' && <section className="panel">
+      <div className="section-head"><h2>Stitch notes</h2><button className="secondary" onClick={() => show('Add Stitch',
+        <ProjectStitchPicker stitches={snapshot.stitches.filter(stitch => !project.stitches.includes(stitch.id))}
+          link={async id => { await repository.linkStitch(project.id, id); await finishEdit() }}
+          create={() => show('Create a library stitch',
+            <StitchEditor stitch={newStitch()} button="Save and link stitch" save={async (stitch, assets) => {
+              await repository.linkStitch(project.id, stitch, assets)
+              await finishEdit()
+            }}/>)}/>)}>
+        <Plus size={18}/> Add Stitch
+      </button></div>
+      {!stitches.length && <p className="muted">Add a stitch to keep its instructions and project notes here.</p>}
+      {stitches.map(stitch => {
+        const note = project.stitchNotes?.find(item => item.stitchId === stitch.id)?.note ?? ''
+        const tutorial = safeUrl(stitch.tutorial)
+        return <article key={stitch.id} className="list-row"><div>
+          <h3>{stitch.name} · {stitch.terminology} {stitch.abbreviation}</h3>
+          <p className="preserve">{stitch.instructions}</p>
+          {stitch.notes && <p className="preserve">{stitch.notes}</p>}
+          {tutorial && <a href={tutorial} target="_blank" rel="noreferrer">Tutorial <ExternalLink size={14}/></a>}
+          <Photos ids={stitch.photos} repository={repository}/>
+          {note && <div className="checkpoint-note"><strong>Project note</strong><p className="preserve">{note}</p></div>}
+          <div className="button-row">
+            <button className="text-button" onClick={() => show('Edit project stitch note', <ProjectStitchNoteEditor note={note} save={async value => {
+              await repository.setProjectStitchNote(project.id, stitch.id, value)
+              await finishEdit()
+            }}/>) }>{note ? 'Edit project note' : 'Add project note'}</button>
+            <button className="text-button danger" onClick={() => {
+              if (confirm(note ? 'Unlink this stitch and remove its project note?' : 'Unlink this stitch from the project?')) {
+                trySave(repository.setProjectStitchNote(project.id, stitch.id, null).then(finishEdit))
+              }
+            }}>Unlink stitch</button>
+          </div>
+        </div></article>
+      })}
     </section>}
     {tab === 'Yarn & Hooks' && <section className="panel"><div className="section-head"><h2>Yarn & hooks</h2>{snapshot.materials.length > 0 && <button className="secondary" onClick={() => show('Link inventory items', <MaterialLinks materials={snapshot.materials} selected={workspace.materials} save={materials => updateWorkspace({ materials })}/>)}>Link inventory</button>}</div>
       <dl className="details"><div><dt>Current hook</dt><dd>{checkpoint.hook || '—'}</dd></div><div><dt>Current yarn</dt><dd>{checkpoint.yarn || '—'}</dd></div></dl>
