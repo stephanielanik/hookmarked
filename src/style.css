@@ -34,7 +34,7 @@ small { display: block; }
 .app-shell { min-height: 100vh; }
 .sidebar { position: fixed; inset: 0 auto 0 0; width: 250px; padding: 32px 19px 24px; display: flex; flex-direction: column; background: var(--pine); color: #e9eee8; z-index: 5; overflow-y: auto; }
 .brand { border: 0; background: none; display: flex; align-items: center; gap: 7px; padding: 0; color: var(--ivory); text-align: left; font-family: var(--serif); font-size: 1.81rem; font-weight: 630; letter-spacing: -.068em; white-space: nowrap; line-height: 1; }
-.brand img { width: 42px; height: 45px; object-fit: cover; }
+.brand img { width: 42px; height: 45px; object-fit: contain; }
 .brand strong { font-weight: inherit; }
 .brand strong span, .mobile-header .brand > span { color: var(--copper); }
 .brand small { font-family: 'DM Sans Variable', sans-serif; font-size: 10px; font-weight: 450; letter-spacing: .025em; color: #ccdad2; margin-top: 6px; }
