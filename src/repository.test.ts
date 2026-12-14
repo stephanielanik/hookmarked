@@ -3,8 +3,9 @@ import { openDB } from 'idb'
 import JSZip from 'jszip'
 import { describe, expect, it } from 'vitest'
 import { makeBackup, readBackup, restoreBackup } from './backup'
-import { newPattern, newProject, newStitch, newWorkspace, uid, updateCounter, type Asset, type Counter } from './model'
+import { newPattern, newProject, newStitch, newWorkspace, stitchCategories, uid, updateCounter, type Asset, type Counter } from './model'
 import { createRepository, openRepository } from './repository'
+import { matchesStitch, referenceStitches } from './stitch-reference'
 
 function database() {
   const name = uid()
@@ -194,7 +195,7 @@ describe('project stitch links', () => {
     await repository.save('projects', first)
     await repository.save('projects', second)
     const photo = asset('stitch-photo', 'step.webp', 'image/webp', 'step bytes')
-    const stitch = { ...newStitch(), name: 'Twisted loop', abbreviation: 'tl', terminology: 'UK' as const,
+    const stitch = { ...newStitch(), name: 'Twisted loop', abbreviation: 'tl', terminology: 'US' as const,
       instructions: 'Twist before pulling through.', notes: 'Shared reminder', photos: [photo.id] }
     await repository.linkStitch(first.id, stitch, [photo])
     await Promise.all([repository.linkStitch(second.id, stitch.id), repository.linkStitch(second.id, stitch.id)])
@@ -242,5 +243,82 @@ describe('project stitch links', () => {
     expect(snapshot.projects).toEqual([project])
     expect(snapshot.stitches).toHaveLength(0)
     expect(await (await repository.asset(photo.id))?.data.text()).toBe('original bytes')
+  })
+})
+
+describe('US reference catalog', () => {
+  it('seeds every category once on a new installation', async () => {
+    const name = uid()
+    const connection = await openRepository(name)
+    const first = (await createRepository(Promise.resolve(connection)).read()).stitches
+    expect(first).toHaveLength(referenceStitches.length)
+    expect(first.every(stitch => stitch.terminology === 'US')).toBe(true)
+    expect(new Set(first.map(stitch => stitch.category))).toEqual(new Set(stitchCategories))
+    expect(new Set(first.map(stitch => stitch.name)).size).toBe(first.length)
+    connection.close()
+    const reopened = createRepository(openRepository(name))
+    expect((await reopened.read()).stitches).toEqual(first)
+  })
+
+  it('adds missing references to a v2 installation without replacing edits, photos, favorites or links', async () => {
+    const name = uid()
+    const old = await openDB(name, 2, { upgrade(db) {
+      for (const store of ['projects', 'patterns', 'stitches', 'materials', 'assets']) db.createObjectStore(store, { keyPath: 'id' })
+    } })
+    const picture = asset('my-stitch-picture', 'cover.webp', 'image/webp', 'picture bytes')
+    const edited = { ...newStitch(), id: 'reference-2', name: 'Single crochet',
+      instructions: 'My edited instructions', notes: 'My private note', photos: [picture.id], favorite: true }
+    const custom = { ...newStitch(), name: 'Custom stitch', notes: 'My custom notes' }
+    const existingMoss = { ...newStitch(), name: 'Moss stitch', notes: 'My preferred variant' }
+    const legacyUK = { ...newStitch(), id: 'reference-5', name: 'Double crochet', terminology: 'UK' as const }
+    const project = { ...newProject(), stitches: [edited.id, custom.id, legacyUK.id], stitchNotes: [{ stitchId: custom.id, note: 'Project-only note' }] }
+    for (const stitch of [edited, custom, existingMoss, legacyUK]) await old.add('stitches', stitch)
+    await old.add('assets', picture)
+    await old.add('projects', project)
+    old.close()
+    const repository = createRepository(openRepository(name))
+    const data = await repository.read()
+    expect(data.projects).toEqual([project])
+    expect(data.stitches.find(stitch => stitch.id === edited.id)).toMatchObject(edited)
+    expect(data.stitches.find(stitch => stitch.id === edited.id)?.source).toBeUndefined()
+    expect(data.stitches.find(stitch => stitch.id === custom.id)).toEqual(custom)
+    expect(data.stitches.filter(stitch => stitch.name === 'Moss stitch')).toEqual([existingMoss])
+    expect(data.stitches.find(stitch => stitch.id === legacyUK.id)).toEqual(legacyUK)
+    expect(data.stitches.filter(stitch => matchesStitch(stitch, { query: 'double crochet', entryType: 'Individual Stitch' }))).not.toContainEqual(legacyUK)
+    expect(await (await repository.asset(picture.id))?.data.text()).toBe('picture bytes')
+    expect((await createRepository(openRepository(name)).read()).stitches).toEqual(data.stitches)
+  })
+
+  it('searches abbreviations and aliases across multiple categories with difficulty and type filters', () => {
+    const moss = referenceStitches.find(stitch => stitch.id === 'reference-moss')!
+    expect(matchesStitch(moss, { query: '  Linen   STITCH  ', category: stitchCategories[0] })).toBe(true)
+    expect(matchesStitch(moss, { query: 'linen', category: stitchCategories[5], entryType: 'Stitch Pattern' })).toBe(true)
+    expect(matchesStitch(moss, { query: 'linen', category: stitchCategories[1] })).toBe(false)
+    expect(matchesStitch(moss, { query: 'linen', difficulty: 'Advanced' })).toBe(false)
+    expect(referenceStitches.filter(stitch => matchesStitch(stitch, { query: 'FPdc', entryType: 'Individual Stitch' }))).toEqual([
+      referenceStitches.find(stitch => stitch.id === 'reference-fpdc'),
+    ])
+  })
+
+  it('restores an older ZIP containing edited references and saves favorites and recent activity', async () => {
+    const previous = database().repository
+    const edited = { ...newStitch(), id: 'reference-2', name: 'Single crochet', abbreviation: 'sc',
+      instructions: 'My version', notes: 'My old notes' }
+    const project = { ...newProject(), stitches: [edited.id], stitchNotes: [{ stitchId: edited.id, note: 'My project note' }] }
+    await previous.save('stitches', edited)
+    await previous.save('projects', project)
+    const backup = await readBackup(await makeBackup(previous))
+    const restored = createRepository(openRepository(uid()))
+    expect((await restoreBackup(restored, backup)).conflicts).toBe(0)
+    const viewedAt = '2026-12-14T12:00:00.000Z'
+    await restored.updateStitchActivity(edited.id, { viewedAt })
+    await restored.updateStitchActivity(edited.id, { favorite: true })
+    const snapshot = await restored.read()
+    const stored = snapshot.stitches.find(stitch => stitch.id === edited.id)!
+    expect(stored).toMatchObject({ ...edited, viewedAt, favorite: true, category: stitchCategories[0] })
+    expect(matchesStitch(stored, { recent: true, favorite: true })).toBe(true)
+    expect(snapshot.projects.find(item => item.id === project.id)).toEqual(project)
+    const currentBackup = await readBackup(await makeBackup(restored))
+    expect(currentBackup.snapshot.stitches.find(stitch => stitch.id === edited.id)).toEqual(stored)
   })
 })

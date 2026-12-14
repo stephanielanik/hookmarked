@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
-import { counterTypes, emptyCheckpoint, newPattern, newWorkspace, safeUrl, statuses, today, uid, type Asset, type Checkpoint, type Component, type Counter, type CurrentMaterials, type Material, type Pattern, type Project, type Snapshot, type Stitch } from './model'
+import { counterTypes, emptyCheckpoint, newPattern, newWorkspace, safeUrl, statuses, stitchCategories, stitchDifficulties, stitchTypes, today, uid, type Asset, type Checkpoint, type Component, type Counter, type CurrentMaterials, type Material, type Pattern, type Project, type Snapshot, type Stitch } from './model'
+import { matchesStitch } from './stitch-reference'
 import { Checks, Field, Select, Upload } from './ui'
 
 function Form({ children, save, button = 'Save changes' }: { children: ReactNode; save: () => Promise<void>; button?: string }) {
@@ -164,10 +165,28 @@ export function StitchEditor({ stitch, save, button }: { stitch: Stitch; save: (
   return <Form button={button} save={async () => {
     const name = draft.name.trim()
     if (!name || !draft.instructions.trim()) throw new Error('Enter a stitch name and instructions.')
-    await save({ ...draft, name, photos: [...draft.photos, ...assets.map(asset => asset.id)] }, assets)
+    await save({ ...draft, name, aliases: draft.aliases?.map(alias => alias.trim()).filter(Boolean),
+      steps: draft.steps?.map(step => step.trim()).filter(Boolean), photos: [...draft.photos, ...assets.map(asset => asset.id)] }, assets)
   }}>
-    {field('name', 'Stitch name')}<div className="form-grid">{field('abbreviation', 'Abbreviation')}<Select label="Terminology" value={draft.terminology} values={['US', 'UK']} change={terminology => set({ ...draft, terminology: terminology as Stitch['terminology'] })}/></div>
-    {field('instructions', 'Written instructions', 'textarea')}{field('tutorial', 'Tutorial URL', 'url')}{field('notes', 'Personal notes', 'textarea')}
+    {field('name', 'Stitch name')}{field('abbreviation', 'US abbreviation')}
+    {field('instructions', 'Written instructions', 'textarea')}
+    <details className="stitch-editor-details"><summary>Reference details</summary>
+      <div className="form-grid">
+        <Select label="Primary category" value={draft.category ?? stitchCategories[0]} values={stitchCategories} change={category =>
+          set({ ...draft, category: category as Stitch['category'], additionalCategories: draft.additionalCategories?.filter(item => item !== category) })}/>
+        <Select label="Entry type" value={draft.entryType ?? stitchTypes[0]} values={stitchTypes} change={entryType => set({ ...draft, entryType: entryType as Stitch['entryType'] })}/>
+        <Select label="Difficulty" value={draft.difficulty ?? 'Easy'} values={stitchDifficulties} change={difficulty => set({ ...draft, difficulty: difficulty as Stitch['difficulty'] })}/>
+        <Field label="Alternate names (comma separated)" value={draft.aliases?.join(',') ?? ''} change={value => set({ ...draft, aliases: value.split(',') })}/>
+      </div>
+      <Checks label="Additional categories" options={stitchCategories.filter(category => category !== (draft.category ?? stitchCategories[0])).map(category => ({ id: category, name: category }))}
+        values={draft.additionalCategories ?? []} change={categories => set({ ...draft, additionalCategories: categories as Stitch['additionalCategories'] })}/>
+      <Field label="Steps (one per line)" type="textarea" value={draft.steps?.join('\n') ?? ''} change={value => set({ ...draft, steps: value.split('\n') })}/>
+      {(['multiple', 'repeat', 'turningChain', 'tips', 'source'] as const).map((key, index) =>
+        <Field key={key} label={['Stitch multiple', 'Row or round repeat', 'Turning chain', 'Tips and common mistakes', 'Reference URL'][index]}
+          type={key === 'source' ? 'url' : key === 'tips' || key === 'repeat' ? 'textarea' : 'text'} value={draft[key] ?? ''}
+          change={value => set({ ...draft, [key]: value })}/>)}
+    </details>
+    {field('tutorial', 'Tutorial URL', 'url')}{field('notes', 'Personal notes', 'textarea')}
     <Upload label={assets.length ? assets.length + ' photos selected' : 'Add stitch photographs'} accept="image/*" multiple change={setAssets}/>
   </Form>
 }
@@ -175,14 +194,18 @@ export function ProjectStitchPicker({ stitches, link, create }: {
   stitches: Stitch[]; link: (id: string) => Promise<void>; create: () => void
 }) {
   const [id, setId] = useState('')
+  const [query, setQuery] = useState('')
+  const options = stitches.filter(stitch => matchesStitch(stitch, { query }))
+    .sort((a, b) => a.name.localeCompare(b.name))
   return <>
     {stitches.length > 0 && <Form button="Link stitch" save={async () => {
       if (!id) throw new Error('Choose a stitch from the library.')
       await link(id)
     }}>
+      <Field label="Search available stitches" value={query} change={value => { setQuery(value); setId('') }}/>
       <Select label="Existing stitch" value={id} change={setId} values={[
         { value: '', label: 'Choose a stitch' },
-        ...stitches.map(stitch => ({ value: stitch.id, label: [stitch.name, stitch.terminology, stitch.abbreviation].filter(Boolean).join(' · ') })),
+        ...options.map(stitch => ({ value: stitch.id, label: [stitch.name, stitch.abbreviation].filter(Boolean).join(' · ') })),
       ]}/>
     </Form>}
     <div className="form-body"><button className="secondary" onClick={create}>Create a new stitch</button></div>

@@ -60,7 +60,8 @@ export function ProjectView({ project, tab, snapshot, repository, setTab, save, 
   const pattern = snapshot.patterns.find(item => item.id === project.patternId)
   const checkpoint = workspace.checkpoint
   const materials = snapshot.materials.filter(item => workspace.materials.includes(item.id))
-  const stitches = snapshot.stitches.filter(item => project.stitches.includes(item.id))
+  const libraryStitches = snapshot.stitches.filter(stitch => stitch.terminology === 'US')
+  const stitches = libraryStitches.filter(item => project.stitches.includes(item.id))
   const updateWorkspace = (changes: Partial<Pick<Workspace, 'checkpoint' | 'counters' | 'materials'>>) =>
     save(component ? { ...project, ...(changes.checkpoint ? { activeComponentId: component.id } : {}), components: project.components.map(item => item.id === component.id ? { ...item, ...changes } : item) } : { ...project, ...(changes.checkpoint ? { activeComponentId: undefined } : {}), ...changes })
   const checkpointForm = (quick: boolean) => show(quick ? 'Put this project away' : 'Edit resumption checkpoint', <CheckpointEditor quick={quick} checkpoint={checkpoint} save={value => updateWorkspace({ checkpoint: value })}/>)
@@ -111,7 +112,7 @@ export function ProjectView({ project, tab, snapshot, repository, setTab, save, 
     </>}
     {tab === 'Stitch Notes' && <section className="panel">
       <div className="section-head"><h2>Stitch notes</h2><button className="secondary" onClick={() => show('Add Stitch',
-        <ProjectStitchPicker stitches={snapshot.stitches.filter(stitch => !project.stitches.includes(stitch.id))}
+        <ProjectStitchPicker stitches={libraryStitches.filter(stitch => !project.stitches.includes(stitch.id))}
           link={async id => { await repository.linkStitch(project.id, id); await finishEdit() }}
           create={() => show('Create a library stitch',
             <StitchEditor stitch={newStitch()} button="Save and link stitch" save={async (stitch, assets) => {
@@ -120,12 +121,14 @@ export function ProjectView({ project, tab, snapshot, repository, setTab, save, 
             }}/>)}/>)}>
         <Plus size={18}/> Add Stitch
       </button></div>
+      {snapshot.stitches.some(stitch => stitch.terminology !== 'US' && project.stitches.includes(stitch.id)) &&
+        <p className="muted">Older linked definitions are preserved in backups. This view shows US definitions.</p>}
       {!stitches.length && <p className="muted">Add a stitch to keep its instructions and project notes here.</p>}
       {stitches.map(stitch => {
         const note = project.stitchNotes?.find(item => item.stitchId === stitch.id)?.note ?? ''
         const tutorial = safeUrl(stitch.tutorial)
         return <article key={stitch.id} className="list-row"><div>
-          <h3>{stitch.name} · {stitch.terminology} {stitch.abbreviation}</h3>
+          <h3>{stitch.name}{stitch.abbreviation ? ' · US ' + stitch.abbreviation : ''}</h3>
           <p className="preserve">{stitch.instructions}</p>
           {stitch.notes && <p className="preserve">{stitch.notes}</p>}
           {tutorial && <a href={tutorial} target="_blank" rel="noreferrer">Tutorial <ExternalLink size={14}/></a>}

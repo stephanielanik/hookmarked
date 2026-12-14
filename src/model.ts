@@ -42,9 +42,21 @@ export const patternSchema = z.object({
   url: words, publication: words, notes: words, fileId: words, photos: ids,
   fingerprint: words.optional(), page: count, markers: z.array(z.object({ id, page: words, section: words, note: words })),
 })
+export const stitchCategories = [
+  'Basic Stitch Patterns', 'Shell and Fan Patterns', 'Clusters, Popcorns, Bobbles, Puffs, and Nupps',
+  'Spike Stitch Patterns', 'Raised Stitch Patterns', 'Mesh and Trellis Patterns',
+  'Crossed and Interlocking Stitches, Cables', 'Ripple and Chevron Patterns', 'Edgings and Borders', 'Granny Squares',
+] as const
+export const stitchTypes = ['Individual Stitch', 'Stitch Pattern'] as const
+export const stitchDifficulties = ['Beginner', 'Easy', 'Intermediate', 'Advanced'] as const
 export const stitchSchema = z.object({
   id, name: words, abbreviation: words, terminology: z.enum(['US', 'UK']),
   instructions: words, tutorial: words, notes: words, photos: ids,
+  aliases: z.array(words).optional(), category: z.enum(stitchCategories).optional(),
+  additionalCategories: z.array(z.enum(stitchCategories)).optional(), entryType: z.enum(stitchTypes).optional(),
+  difficulty: z.enum(stitchDifficulties).optional(), steps: z.array(words).optional(),
+  multiple: words.optional(), repeat: words.optional(), turningChain: words.optional(),
+  tips: words.optional(), source: words.optional(), favorite: z.boolean().optional(), viewedAt: words.optional(),
 })
 export const materialSchema = z.object({
   id, kind: z.enum(['Yarn', 'Hook']), brand: words, name: words, fiber: words, weight: words,

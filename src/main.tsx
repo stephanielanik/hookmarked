@@ -8,9 +8,10 @@ import './style.css'
 import { Dashboard, ProjectCard, sortRecent } from './dashboard'
 import { materialLabel, MaterialEditor, PatternEditor, ProjectEditor, StitchEditor } from './editors'
 import { BackupPanel, Randomizer } from './extras'
-import { newMaterial, newPattern, newProject, newStitch, safeUrl, statuses, type Asset, type Pattern, type Project, type Snapshot } from './model'
+import { newMaterial, newPattern, newProject, newStitch, statuses, type Asset, type Pattern, type Project, type Snapshot } from './model'
 import { PatternView, ProjectView, tabs, type Tab } from './project'
 import { createRepository, openRepository } from './repository'
+import { StitchLibrary } from './stitch-library'
 import { base, Modal, Photos, Select } from './ui'
 
 const repository = createRepository(openRepository())
@@ -35,7 +36,6 @@ function App() {
   const [nearQuota, setNearQuota] = useState(false)
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('All statuses')
-  const [terminology, setTerminology] = useState('US & UK')
   const randomHistory = useRef(new Set<string>())
   const { needRefresh: [needsUpdate], offlineReady: [offlineReady], updateServiceWorker } = useRegisterSW()
   const reload = useCallback(async () => {
@@ -136,13 +136,8 @@ function App() {
       {snapshot.patterns.filter(item => matches(item.name, item.designer, item.type)).map(item => <button className="list-row quick-project" key={item.id} onClick={() => go('patterns', item.id)}><span><strong>{item.name}</strong><small>{item.type}{item.designer && ' · ' + item.designer}</small></span><ArrowRight size={18}/></button>)}</section>
     </>
   } else if (location.page === 'stitches') {
-    const stitches = snapshot.stitches.filter(stitch => (terminology === 'US & UK' || stitch.terminology === terminology) && matches(stitch.name, stitch.abbreviation, stitch.notes))
-    content = <>{pageHead('Stitch Library', 'Your stitch dictionary and pattern-specific variations.', <button className="primary" onClick={() => editStitch()}><Plus size={18}/> Add stitch</button>)}
-      <div className="filters">{search('Search stitches')}<Select label="Terminology" value={terminology} values={['US & UK', 'US', 'UK']} change={setTerminology}/></div>
-      <p className="muted">US and UK crochet terms can use the same abbreviation for different stitches.</p>
-      <div className="library-grid">{stitches.map(stitch => <article className="panel" key={stitch.id}><div className="section-head"><h2>{stitch.name}</h2><span className="status">{stitch.terminology} · {stitch.abbreviation}</span></div><p className="preserve">{stitch.instructions}</p>{stitch.notes && <p className="preserve">{stitch.notes}</p>}<Photos ids={stitch.photos} repository={repository}/><div className="button-row"><button className="text-button" onClick={() => editStitch(stitch)}>Edit stitch</button>{safeUrl(stitch.tutorial) && <a href={safeUrl(stitch.tutorial)} target="_blank" rel="noreferrer">Tutorial <ArrowRight size={15}/></a>}</div></article>)}</div>
-      {!stitches.length && <section className="empty">No matching stitches.</section>}
-    </>
+    content = <StitchLibrary stitches={snapshot.stitches} selectedId={location.id} repository={repository}
+      open={id => go('stitches', id)} edit={editStitch} add={() => editStitch()} reload={reload}/>
   } else {
     content = <>{pageHead('Yarn & Hooks', 'Keep track of the materials you have and use.', <div className="button-row"><button className="primary" onClick={() => editMaterial(newMaterial('Yarn'))}><Plus size={18}/> Add yarn</button><button className="secondary" onClick={() => editMaterial(newMaterial('Hook'))}><Plus size={18}/> Add hook</button></div>)}
       <div className="filters">{search('Search inventory')}</div>

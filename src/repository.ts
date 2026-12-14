@@ -1,6 +1,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import { assetIds, recordSchemas, safeUrl, updateCounter, withCurrentMaterials, type CurrentMaterials, type Pattern, type Project, type Asset, type Collection, type Snapshot, type Stitch } from './model'
-import { exampleProjects, referenceStitches } from './seed'
+import { exampleProjects } from './seed'
+import { enrichLegacyStitch, normalizeStitchText, pristineReference, referenceStitches } from './stitch-reference'
 
 interface HookmarkedDB extends DBSchema {
   projects: { key: string; value: Snapshot['projects'][number] }
@@ -17,6 +18,7 @@ export interface Repository {
   asset(id: string): Promise<Asset | undefined>
   save<K extends Collection>(collection: K, record: Snapshot[K][number], assets?: Asset[]): Promise<void>
   createProjectWithPattern(project: Project, pattern: Pattern, projectAssets: Asset[], patternAssets: Asset[]): Promise<void>
+  updateStitchActivity(id: string, activity: { favorite: boolean } | { viewedAt: string }): Promise<void>
   linkStitch(projectId: string, stitch: string | Stitch, assets?: Asset[]): Promise<void>
   setProjectStitchNote(projectId: string, stitchId: string, note: string | null): Promise<void>
   setCurrentMaterials(projectId: string, componentId: string, materials: CurrentMaterials): Promise<void>
@@ -28,26 +30,42 @@ export interface Repository {
 }
 
 export function openRepository(name = 'hookmarked', seed = true) {
-  return openDB<HookmarkedDB>(name, 2, {
+  return openDB<HookmarkedDB>(name, 3, {
     upgrade(db, oldVersion, _newVersion, tx) {
       if (oldVersion < 1) {
         for (const store of stores) db.createObjectStore(store, { keyPath: 'id' })
         if (seed) {
           for (const project of exampleProjects()) void tx.objectStore('projects').add(project)
-          for (const stitch of referenceStitches) void tx.objectStore('stitches').add(stitch)
         }
       }
-      if (oldVersion === 1) {
-        void (async () => {
-          try {
+      void (async () => {
+        try {
+          if (oldVersion === 1) {
             const store = tx.objectStore('projects')
             for await (const cursor of store) {
               const project = cursor.value
               await cursor.update({ ...project, quick: project.quick ?? false, easy: project.easy ?? false, nearly: project.nearly ?? false })
             }
-          } catch { tx.abort() }
-        })()
-      }
+          }
+          if (seed && oldVersion < 3) {
+            const library = tx.objectStore('stitches')
+            const stored = await library.getAll()
+            const ids = new Set(stored.map(stitch => stitch.id))
+            const names = new Set(stored.filter(stitch => stitch.terminology === 'US').map(stitch => normalizeStitchText(stitch.name)))
+            for (const stitch of stored) {
+              const enriched = enrichLegacyStitch(stitch)
+              if (enriched !== stitch) await library.put(enriched)
+            }
+            for (const stitch of referenceStitches) {
+              const name = normalizeStitchText(stitch.name)
+              if (!ids.has(stitch.id) && !names.has(name)) {
+                await library.add(stitch)
+                names.add(name)
+              }
+            }
+          }
+        } catch { tx.abort() }
+      })()
     },
     blocking(_current, _blocked, event) { (event.target as IDBDatabase).close() },
   })
@@ -124,6 +142,12 @@ export function createRepository(database: Promise<IDBPDatabase<HookmarkedDB>>):
         throw error
       }
     },
+    async updateStitchActivity(id, activity) {
+      const tx = (await database).transaction('stitches', 'readwrite')
+      const stitch = await tx.store.get(id)
+      if (stitch) await tx.store.put({ ...stitch, ...activity })
+      await tx.done
+    },
     async linkStitch(projectId, stitch, assets = []) {
       const definition = typeof stitch === 'string' ? undefined : recordSchemas.stitches.parse(stitch)
       const stitchId = typeof stitch === 'string' ? stitch : stitch.id
@@ -195,11 +219,17 @@ export function createRepository(database: Promise<IDBPDatabase<HookmarkedDB>>):
         }
         for (const collection of collections) {
           const store = tx.objectStore(collection)
-          for (const record of snapshot[collection]) {
+          for (const incoming of snapshot[collection]) {
+            const record = collection === 'stitches' ? enrichLegacyStitch(recordSchemas.stitches.parse(incoming)) : incoming
             const existing = await store.get(record.id)
             if (!existing) { await store.add(record); result.added++ }
             else if (JSON.stringify(recordSchemas[collection].parse(record)) === JSON.stringify(recordSchemas[collection].parse(existing))) result.duplicates++
-            else result.conflicts++
+            else if (collection === 'stitches' && pristineReference(recordSchemas.stitches.parse(existing))) {
+              const local = recordSchemas.stitches.parse(existing)
+              const imported = recordSchemas.stitches.parse(record)
+              await store.put({ ...imported, viewedAt: imported.viewedAt ?? local.viewedAt })
+              result.added++
+            } else result.conflicts++
           }
         }
         await tx.done
