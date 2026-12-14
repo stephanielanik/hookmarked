@@ -115,3 +115,72 @@ describe('ZIP backups', () => {
     expect(await repository.asset('pdf')).toBeUndefined()
   })
 })
+
+describe('integrated project setup', () => {
+  it('reuses an identical PDF from the library, including one saved before fingerprints', async () => {
+    const { repository } = database()
+    const original = asset('library-pdf', 'pattern.pdf', 'application/pdf', '%PDF-1.7 same bytes')
+    const uploaded = asset('upload-pdf', 'renamed.pdf', 'application/pdf', '%PDF-1.7 same bytes')
+    const pattern = { ...newPattern(), name: 'Library pattern', fileId: original.id }
+    await repository.save('patterns', pattern, [original])
+    const project = { ...newProject(), name: 'First project' }
+    await repository.createProjectWithPattern(project, { ...newPattern(), name: 'Duplicate', fileId: uploaded.id }, [], [uploaded])
+    const data = await repository.read()
+    expect(data.patterns).toEqual([pattern])
+    expect(data.projects[0].patternId).toBe(pattern.id)
+    expect(await repository.asset(uploaded.id)).toBeUndefined()
+  })
+
+  it('links website and printed patterns without duplicating equivalent records', async () => {
+    const { repository } = database()
+    const website = { ...newPattern(), type: 'Website' as const, name: 'Online pattern', url: 'https://example.com' }
+    const printed = { ...newPattern(), type: 'Printed' as const, name: 'Cable hat', designer: 'Designer', publication: 'Winter issue' }
+    const photo = asset('printed-page', 'page.webp', 'image/webp', 'printed page')
+    await repository.createProjectWithPattern(newProject(), website, [], [])
+    await repository.createProjectWithPattern(newProject(), { ...website, id: uid(), url: 'https://example.com/' }, [], [])
+    await repository.createProjectWithPattern(newProject(), { ...printed, photos: [photo.id] }, [], [photo])
+    await repository.createProjectWithPattern(newProject(), { ...printed, id: uid(), name: ' Cable Hat ' }, [], [])
+    const { patterns, projects } = await repository.read()
+    expect(patterns).toHaveLength(2)
+    expect(projects.filter(project => project.patternId === website.id)).toHaveLength(2)
+    expect(projects.filter(project => project.patternId === printed.id)).toHaveLength(2)
+    expect(await (await repository.asset(photo.id))?.data.text()).toBe('printed page')
+  })
+
+  it('adds a project, pattern and media atomically and safely retries a failed save', async () => {
+    const { repository } = database()
+    const photo = asset('cover', 'cover.webp', 'image/webp', 'cover bytes')
+    const pdf = asset('attached-pdf', 'pattern.pdf', 'application/pdf', '%PDF-1.7 new bytes')
+    const pattern = { ...newPattern(), name: 'Attached PDF', fileId: pdf.id }
+    const project = { ...newProject(), name: 'New project', photos: [photo.id] }
+    await repository.save('projects', { ...newProject(), photos: [photo.id] }, [photo])
+    await expect(repository.createProjectWithPattern(project, pattern, [photo], [pdf])).rejects.toThrow()
+    expect((await repository.read()).patterns).toHaveLength(0)
+    expect(await repository.asset(pdf.id)).toBeUndefined()
+    await repository.createProjectWithPattern(project, pattern, [], [pdf])
+    await expect(repository.createProjectWithPattern(project, pattern, [], [pdf])).rejects.toThrow()
+    expect((await repository.read()).patterns).toHaveLength(1)
+    expect((await repository.read()).projects.find(item => item.id === project.id)?.patternId).toBe(pattern.id)
+    expect(await (await repository.asset(pdf.id))?.data.text()).toBe('%PDF-1.7 new bytes')
+  })
+
+  it('updates only current materials for the selected component and round-trips them through backup', async () => {
+    const { repository } = database()
+    const project = newProject()
+    const component = { ...newWorkspace(), id: 'sleeve', name: 'Sleeve', counters: [counter] }
+    Object.assign(component.checkpoint, { row: '38', rowUnit: 'Round', page: '4', repeat: '3', position: '2',
+      finished: 'Cuff', instructions: 'Switch color', next: 'Start sleeve', worked: '2026-12-14' })
+    project.components = [component]
+    await repository.save('projects', project)
+    const materials = { hookSize: '4 mm', hookBrand: 'Example Hook', yarnBrand: 'Example Yarn',
+      yarnProduct: 'Wool', yarnColor: 'Pine', yarnDyeLot: '42', hookId: 'inventory-hook', yarnId: '' }
+    await repository.setCurrentMaterials(project.id, component.id, materials)
+    const stored = (await repository.read()).projects[0]
+    expect(stored.checkpoint).toEqual(project.checkpoint)
+    expect(stored.components[0]).toEqual({ ...component, checkpoint: { ...component.checkpoint,
+      hook: '4 mm · Example Hook', yarn: 'Example Yarn · Wool · Pine · Lot 42', currentMaterials: materials } })
+    const restored = database().repository
+    await restoreBackup(restored, await readBackup(await makeBackup(repository)))
+    expect((await restored.read()).projects).toEqual([stored])
+  })
+})

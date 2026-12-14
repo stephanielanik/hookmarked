@@ -128,6 +128,7 @@ main { margin-left: 250px; min-height: 100vh; }
 .details dd { margin: 4px 0 0; font-weight: 700; overflow-wrap: anywhere; }
 .pattern-link { margin-bottom: 12px; }
 .reader-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(250px, .63fr); gap: 14px; align-items: start; }
+.reader-layout > * { min-width: 0; }
 .reader-layout aside { position: sticky; top: 12px; }
 .pdf-reader { margin-top: 12px; }
 .pdf-toolbar { display: flex; gap: 2px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
@@ -226,7 +227,7 @@ progress { width: 100%; accent-color: var(--pine); }
   .bottom-nav { position: fixed; inset: auto 0 0; z-index: 3; display: grid; grid-template-columns: repeat(4, 1fr); padding: 4px 0 env(safe-area-inset-bottom); background: var(--pine); color: #edf1e9; }
   .bottom-nav button { min-height: 50px; border: 0; background: none; color: inherit; display: grid; justify-items: center; align-content: center; gap: 2px; font-size: .69rem; }
   .bottom-nav button[aria-current] { color: #efc4a2; }
-  .library-grid, .reader-layout { grid-template-columns: 1fr; }
+  .library-grid, .reader-layout { grid-template-columns: minmax(0, 1fr); }
   .reader-layout aside { position: static; }
   .panel { padding: 13px; }
   .panel .section-head { flex-wrap: wrap; }

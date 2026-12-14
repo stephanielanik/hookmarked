@@ -1,5 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
-import { assetIds, recordSchemas, updateCounter, type Asset, type Collection, type Snapshot } from './model'
+import { assetIds, recordSchemas, safeUrl, updateCounter, withCurrentMaterials, type CurrentMaterials, type Pattern, type Project, type Asset, type Collection, type Snapshot } from './model'
 import { exampleProjects, referenceStitches } from './seed'
 
 interface HookmarkedDB extends DBSchema {
@@ -16,6 +16,8 @@ export interface Repository {
   read(): Promise<Snapshot>
   asset(id: string): Promise<Asset | undefined>
   save<K extends Collection>(collection: K, record: Snapshot[K][number], assets?: Asset[]): Promise<void>
+  createProjectWithPattern(project: Project, pattern: Pattern, projectAssets: Asset[], patternAssets: Asset[]): Promise<void>
+  setCurrentMaterials(projectId: string, componentId: string, materials: CurrentMaterials): Promise<void>
   remove(collection: Collection, id: string): Promise<void>
   count(project: string, component: string, counter: string, action: '+' | '-' | 'undo'): Promise<void>
   exportData(): Promise<{ snapshot: Snapshot; assets: Asset[] }>
@@ -49,6 +51,16 @@ export function openRepository(name = 'hookmarked', seed = true) {
   })
 }
 
+async function pdfFingerprint(file: Blob) {
+  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()))
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+}
+function patternIdentity(pattern: Pattern) {
+  if (pattern.type === 'PDF') return pattern.fingerprint
+  if (pattern.type === 'Website') return safeUrl(pattern.url)
+  return JSON.stringify([pattern.name, pattern.designer, pattern.publication].map(value => value.trim().toLowerCase()))
+}
+
 export function createRepository(database: Promise<IDBPDatabase<HookmarkedDB>>): Repository {
   async function exportData() {
     const tx = (await database).transaction(stores, 'readonly')
@@ -75,6 +87,51 @@ export function createRepository(database: Promise<IDBPDatabase<HookmarkedDB>>):
       const validated = recordSchemas[collection].parse(record)
       const tx = (await database).transaction([collection, 'assets'], 'readwrite')
       await Promise.all([...assets.map(asset => tx.objectStore('assets').add(asset)), tx.objectStore(collection).put(validated), tx.done])
+    },
+    async createProjectWithPattern(project, pattern, projectAssets, patternAssets) {
+      const db = await database
+      const validated = recordSchemas.patterns.parse(pattern)
+      const legacyFingerprints = new Map<string, string>()
+      if (validated.type === 'PDF') {
+        const file = patternAssets.find(asset => asset.id === validated.fileId)
+        if (!file) throw new Error('Choose a PDF file.')
+        validated.fingerprint = await pdfFingerprint(file.data)
+        // Compute hashes for PDFs saved by older versions before entering the write transaction.
+        for (const existing of await db.getAll('patterns')) {
+          if (existing.type !== 'PDF' || existing.fingerprint || !existing.fileId) continue
+          const asset = await db.get('assets', existing.fileId)
+          if (asset) legacyFingerprints.set(existing.fileId, await pdfFingerprint(asset.data))
+        }
+      }
+      const identity = patternIdentity(validated)
+      const tx = db.transaction(['projects', 'patterns', 'assets'], 'readwrite')
+      try {
+        const patterns = tx.objectStore('patterns')
+        const existing = (await patterns.getAll()).find(item => item.type === validated.type &&
+          (item.id === validated.id || (identity && identity === (patternIdentity(item) ?? legacyFingerprints.get(item.fileId)))))
+        const linked = recordSchemas.projects.parse({ ...project, patternId: existing?.id ?? validated.id })
+        const assets = tx.objectStore('assets')
+        await Promise.all([
+          tx.objectStore('projects').add(linked),
+          ...(existing ? [] : [patterns.add(validated), ...patternAssets.map(asset => assets.add(asset))]),
+          ...projectAssets.map(asset => assets.add(asset)), tx.done,
+        ])
+      } catch (error) {
+        try { tx.abort() } catch { /* transaction already closed */ }
+        await tx.done.catch(() => {})
+        throw error
+      }
+    },
+    async setCurrentMaterials(projectId, componentId, materials) {
+      const tx = (await database).transaction('projects', 'readwrite')
+      const project = await tx.store.get(projectId)
+      const workspace = componentId ? project?.components.find(item => item.id === componentId) : project
+      if (project && workspace) {
+        workspace.checkpoint = withCurrentMaterials(workspace.checkpoint, materials)
+        await tx.store.put(recordSchemas.projects.parse(project))
+      }
+      await tx.done
+      if (!workspace) throw new Error('This project or component no longer exists.')
     },
     async remove(collection, id) {
       const tx = (await database).transaction(stores, 'readwrite')
@@ -109,7 +166,7 @@ export function createRepository(database: Promise<IDBPDatabase<HookmarkedDB>>):
           for (const record of snapshot[collection]) {
             const existing = await store.get(record.id)
             if (!existing) { await store.add(record); result.added++ }
-            else if (JSON.stringify(record) === JSON.stringify(existing)) result.duplicates++
+            else if (JSON.stringify(recordSchemas[collection].parse(record)) === JSON.stringify(recordSchemas[collection].parse(existing))) result.duplicates++
             else result.conflicts++
           }
         }

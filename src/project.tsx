@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState, type ReactNode } from 'react'
 import { ArrowLeft, Bookmark, BookOpen, Check, ExternalLink, Hash, Minus, Pencil, Plus, RotateCcw } from 'lucide-react'
-import { CheckpointEditor, ComponentEditor, CounterEditor, MarkerEditor, materialLabel, MaterialLinks } from './editors'
-import { safeUrl, type Asset, type Component, type Counter, type Pattern, type Project, type Snapshot } from './model'
+import { CheckpointEditor, ComponentEditor, CounterEditor, CurrentMaterialsEditor, MarkerEditor, materialLabel, MaterialLinks } from './editors'
+import { safeUrl, type Asset, type Component, type Counter, type CurrentMaterials, type Pattern, type Project, type Snapshot } from './model'
 import type { Repository } from './repository'
 import { Checks, dateLabel, Photos, ProjectImage, Select, Status, Upload } from './ui'
 
@@ -46,9 +46,10 @@ export const tabs = ['Overview', 'Pattern', 'Counters', 'Stitch Notes', 'Yarn & 
 export type Tab = typeof tabs[number]
 type Workspace = Project | Component
 
-export function ProjectView({ project, tab, snapshot, repository, setTab, save, savePattern, count, edit, remove, back, show, associatePattern }: {
+export function ProjectView({ project, tab, snapshot, repository, setTab, save, saveMaterials, savePattern, count, edit, remove, back, show, associatePattern }: {
   project: Project; tab: Tab; snapshot: Snapshot; repository: Repository; setTab: (tab: Tab) => void;
   save: (project: Project, assets?: Asset[]) => Promise<void>; savePattern: (pattern: Pattern) => Promise<void>;
+  saveMaterials: (componentId: string, materials: CurrentMaterials) => Promise<void>;
   count: (componentId: string, counterId: string, action: '+' | '-' | 'undo') => void;
   edit: () => void; remove: () => void; back: () => void; show: ShowModal; associatePattern: () => void
 }) {
@@ -115,7 +116,7 @@ export function ProjectView({ project, tab, snapshot, repository, setTab, save, 
     {tab === 'Yarn & Hooks' && <section className="panel"><div className="section-head"><h2>Yarn & hooks</h2>{snapshot.materials.length > 0 && <button className="secondary" onClick={() => show('Link inventory items', <MaterialLinks materials={snapshot.materials} selected={workspace.materials} save={materials => updateWorkspace({ materials })}/>)}>Link inventory</button>}</div>
       <dl className="details"><div><dt>Current hook</dt><dd>{checkpoint.hook || '—'}</dd></div><div><dt>Current yarn</dt><dd>{checkpoint.yarn || '—'}</dd></div></dl>
       {materials.map(item => <div className="list-row" key={item.id}><strong>{materialLabel(item)}</strong><span>{item.kind}</span></div>)}
-      <button className="text-button" onClick={() => checkpointForm(false)}><Pencil size={16}/> Edit current hook and yarn</button>
+      <button className="text-button" onClick={() => show('Edit current hook and yarn', <CurrentMaterialsEditor checkpoint={checkpoint} inventory={snapshot.materials} save={materials => saveMaterials(component?.id ?? '', materials)}/>)}><Pencil size={16}/> Edit current hook and yarn</button>
     </section>}
     {tab === 'Photos' && <section className="panel"><h2>Project photos</h2><Upload label="Add progress or finished photos" accept="image/*" multiple change={assets => {
       if (assets.length) trySave(save({ ...project, photos: [...project.photos, ...assets.map(asset => asset.id)] }, assets))

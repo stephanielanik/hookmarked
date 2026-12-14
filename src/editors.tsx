@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { counterTypes, emptyCheckpoint, newWorkspace, statuses, today, uid, type Asset, type Checkpoint, type Component, type Counter, type Material, type Pattern, type Project, type Snapshot, type Stitch } from './model'
+import { counterTypes, emptyCheckpoint, newPattern, newWorkspace, safeUrl, statuses, today, uid, type Asset, type Checkpoint, type Component, type Counter, type CurrentMaterials, type Material, type Pattern, type Project, type Snapshot, type Stitch } from './model'
 import { Checks, Field, Select, Upload } from './ui'
 
 function Form({ children, save, button = 'Save changes' }: { children: ReactNode; save: () => Promise<void>; button?: string }) {
@@ -16,16 +16,31 @@ function Form({ children, save, button = 'Save changes' }: { children: ReactNode
     <footer className="form-actions"><button className="primary" disabled={saving}>{saving ? 'Saving…' : button}</button></footer>
   </form>
 }
-export function ProjectEditor({ project, snapshot, save }: { project: Project; snapshot: Snapshot; save: (project: Project, assets: Asset[]) => Promise<void> }) {
+export function ProjectEditor({ project, snapshot, save }: { project: Project; snapshot: Snapshot; save: (project: Project, assets: Asset[], attachment?: { pattern: Pattern; assets: Asset[] }) => Promise<void> }) {
   const [draft, set] = useState(project)
   const [assets, setAssets] = useState<Asset[]>([])
+  const [mode, setMode] = useState('Existing pattern')
+  const [pattern, setPattern] = useState(newPattern)
+  const [patternAssets, setPatternAssets] = useState<Asset[]>([])
   const field = (key: 'name' | 'type' | 'description' | 'start' | 'completed' | 'measurements' | 'notes' | 'modifications' | 'effort' | 'time', label: string, type?: string) =>
     <Field label={label} type={type} required={key === 'name'} value={draft[key]} change={value => set({ ...draft, [key]: value })}/>
-  return <Form save={() => save({ ...draft, name: draft.name.trim(), photos: [...assets.map(asset => asset.id), ...draft.photos] }, assets)}>
+  return <Form save={async () => {
+    const attachment = mode === 'Existing pattern' ? undefined : await preparePattern(pattern, patternAssets)
+    await save({ ...draft, name: draft.name.trim(), photos: [...assets.map(asset => asset.id), ...draft.photos] }, assets, attachment)
+  }}>
     {field('name', 'Project name')}
     <div className="form-grid"><Select label="Status" value={draft.status} values={statuses} change={status => set({ ...draft, status: status as Project['status'], completed: status === 'Finished' ? draft.completed || today() : draft.completed })}/>{field('type', 'Project type')}</div>
     {field('description', 'Description', 'textarea')}
-    <Select label="Pattern" value={draft.patternId} values={[{ value: '', label: 'No pattern selected' }, ...snapshot.patterns.map(pattern => ({ value: pattern.id, label: pattern.name }))]} change={patternId => set({ ...draft, patternId })}/>
+    {!project.name && <Select label="Pattern attachment" value={mode} values={[
+      'Existing pattern', { value: 'PDF', label: 'Import a new PDF' },
+      { value: 'Website', label: 'Add a website pattern' }, { value: 'Printed', label: 'Add a printed pattern' },
+    ]} change={value => {
+      setMode(value)
+      setPatternAssets([])
+      if (value !== 'Existing pattern') setPattern({ ...pattern, type: value as Pattern['type'] })
+    }}/>}
+    {mode === 'Existing pattern' ? <Select label="Pattern" value={draft.patternId} values={[{ value: '', label: 'No pattern selected' }, ...snapshot.patterns.map(pattern => ({ value: pattern.id, label: pattern.name }))]} change={patternId => set({ ...draft, patternId })}/>
+      : <PatternFields key={mode} pattern={pattern} change={setPattern} assets={patternAssets} setAssets={setPatternAssets}/>}
     <div className="form-grid">{field('start', 'Start date', 'date')}{field('completed', 'Completion date', 'date')}</div>
     {field('measurements', 'Finished measurements')}{field('modifications', 'Modifications', 'textarea')}{field('notes', 'Personal notes', 'textarea')}
     <div className="form-grid">{field('effort', 'Effort label')}{field('time', 'Estimated time label')}</div>
@@ -35,8 +50,14 @@ export function ProjectEditor({ project, snapshot, save }: { project: Project; s
 }
 export function CheckpointEditor({ checkpoint, quick, save }: { checkpoint?: Checkpoint; quick: boolean; save: (value: Checkpoint) => Promise<void> }) {
   const [draft, set] = useState(checkpoint ?? emptyCheckpoint())
-  const field = (key: Exclude<keyof Checkpoint, 'rowKind' | 'rowUnit'>, label: string, type?: string) =>
-    <Field label={label} type={type} value={draft[key]} change={value => set({ ...draft, [key]: value })}/>
+  const field = (key: Exclude<keyof Checkpoint, 'rowKind' | 'rowUnit' | 'currentMaterials'>, label: string, type?: string) =>
+    <Field label={label} type={type} value={draft[key]} change={value => {
+      const current = draft.currentMaterials
+      const currentMaterials = current && (key === 'hook'
+        ? { ...current, hookSize: value, hookBrand: '', hookId: '' }
+        : key === 'yarn' ? { ...current, yarnProduct: value, yarnBrand: '', yarnColor: '', yarnDyeLot: '', yarnId: '' } : current)
+      set({ ...draft, [key]: value, currentMaterials })
+    }}/>
   return <Form button="Save checkpoint" save={() => save({ ...draft, worked: quick ? today() : draft.worked || today() })}>
     {field('finished', 'What did I just finish?', 'textarea')}
     {field('next', 'Where do I start next time?', 'textarea')}
@@ -61,24 +82,74 @@ export function ComponentEditor({ component, save }: { component?: Component; sa
   const [draft, set] = useState<Component>(component ?? { ...newWorkspace(), id: uid(), name: '' })
   return <Form save={() => save(draft)}><Field label="Component name" required value={draft.name} change={name => set({ ...draft, name })}/></Form>
 }
+async function preparePattern(draft: Pattern, files: Asset[]) {
+  const name = draft.name.trim()
+  if (!name) throw new Error('Enter a pattern title.')
+  const assets = draft.type === 'Website' ? [] : files
+  const pdf = draft.type === 'PDF' ? assets[0] : undefined
+  if (draft.type === 'PDF' && !pdf && !draft.fileId) throw new Error('Choose a PDF file.')
+  if (pdf && !(await pdf.data.slice(0, 1024).text()).includes('%PDF-')) throw new Error('The selected file is not a readable PDF.')
+  if (draft.type === 'Website' && !safeUrl(draft.url)) throw new Error('Enter an HTTP or HTTPS pattern URL.')
+  const pattern = {
+    ...draft, name, page: pdf ? 1 : draft.page, fileId: pdf?.id ?? draft.fileId,
+    fingerprint: pdf ? undefined : draft.fingerprint,
+    photos: draft.type === 'Printed' ? [...draft.photos, ...assets.map(asset => asset.id)] : draft.photos,
+  }
+  return { pattern, assets }
+}
+function PatternFields({ pattern, change, assets, setAssets }: {
+  pattern: Pattern; change: (pattern: Pattern) => void; assets: Asset[]; setAssets: (assets: Asset[]) => void
+}) {
+  const field = (key: 'name' | 'designer' | 'url' | 'publication' | 'notes', label: string, type?: string) =>
+    <Field label={label} type={type} required={key === 'name' || key === 'url'} value={pattern[key]} change={value => change({ ...pattern, [key]: value })}/>
+  return <>
+    {field('name', 'Pattern title')}{field('designer', 'Designer')}
+    {pattern.type === 'PDF' && <Upload label={assets[0]?.name ?? (pattern.fileId ? 'Replace PDF' : 'Import PDF from Files')} accept="application/pdf,.pdf" change={setAssets}/>}
+    {pattern.type === 'Website' && field('url', 'Original pattern URL', 'url')}
+    {pattern.type === 'Printed' && <>{field('publication', 'Publication')}<Upload label={assets.length ? assets.length + ' photos selected' : 'Photograph pattern pages'} accept="image/*" multiple change={setAssets}/></>}
+    {field('notes', 'Pattern notes', 'textarea')}
+  </>
+}
 export function PatternEditor({ pattern, save }: { pattern: Pattern; save: (pattern: Pattern, assets: Asset[]) => Promise<void> }) {
   const [draft, set] = useState(pattern)
-  const [pdf, setPdf] = useState<Asset>()
-  const [photos, setPhotos] = useState<Asset[]>([])
-  const field = (key: 'name' | 'designer' | 'url' | 'publication' | 'notes', label: string, type?: string) =>
-    <Field label={label} type={type} required={key === 'name' || key === 'url'} value={draft[key]} change={value => set({ ...draft, [key]: value })}/>
+  const [assets, setAssets] = useState<Asset[]>([])
   return <Form save={async () => {
-    if (draft.type === 'PDF' && !pdf && !draft.fileId) throw new Error('Choose a PDF file.')
-    if (pdf && !(await pdf.data.slice(0, 1024).text()).includes('%PDF-')) throw new Error('The selected file is not a readable PDF.')
-    if (draft.type === 'Website' && !/^https?:\/\//i.test(draft.url)) throw new Error('Enter an HTTP or HTTPS pattern URL.')
-    await save({ ...draft, page: pdf ? 1 : draft.page, fileId: pdf?.id ?? draft.fileId, photos: [...draft.photos, ...photos.map(photo => photo.id)] }, [...(pdf ? [pdf] : []), ...photos])
+    const prepared = await preparePattern(draft, assets)
+    await save(prepared.pattern, prepared.assets)
   }}>
-    {field('name', 'Pattern title')}{field('designer', 'Designer')}
-    <Select label="Pattern type" value={draft.type} values={['PDF', 'Website', 'Printed']} change={type => set({ ...draft, type: type as Pattern['type'] })}/>
-    {draft.type === 'PDF' && <Upload label={pdf?.name ?? (draft.fileId ? 'Replace PDF' : 'Import PDF from Files')} accept="application/pdf,.pdf" change={files => setPdf(files[0])}/>}
-    {draft.type === 'Website' && field('url', 'Original pattern URL', 'url')}
-    {draft.type === 'Printed' && <>{field('publication', 'Publication')}<Upload label={photos.length ? photos.length + ' photos selected' : 'Photograph pattern pages'} accept="image/*" multiple change={setPhotos}/></>}
-    {field('notes', 'Pattern notes', 'textarea')}
+    <Select label="Pattern type" value={draft.type} values={['PDF', 'Website', 'Printed']} change={type => {
+      setAssets([])
+      set({ ...draft, type: type as Pattern['type'] })
+    }}/>
+    <PatternFields key={draft.type} pattern={draft} change={set} assets={assets} setAssets={setAssets}/>
+  </Form>
+}
+
+export function CurrentMaterialsEditor({ checkpoint, inventory, save }: {
+  checkpoint: Checkpoint; inventory: Material[]; save: (materials: CurrentMaterials) => Promise<void>
+}) {
+  const [draft, set] = useState<CurrentMaterials>(checkpoint.currentMaterials ?? {
+    hookSize: checkpoint.hook, hookBrand: '', yarnProduct: checkpoint.yarn,
+    yarnBrand: '', yarnColor: '', yarnDyeLot: '', hookId: '', yarnId: '',
+  })
+  const field = (key: keyof CurrentMaterials, label: string) =>
+    <Field label={label} value={draft[key]} change={value => set({ ...draft, [key]: value })}/>
+  const pick = (kind: Material['kind'], id: string) => {
+    const item = inventory.find(material => material.id === id && material.kind === kind)
+    if (kind === 'Hook') set({ ...draft, hookId: id, ...(item && { hookSize: item.size + ' mm', hookBrand: item.brand }) })
+    else set({ ...draft, yarnId: id, ...(item && { yarnBrand: item.brand, yarnProduct: item.name, yarnColor: item.color, yarnDyeLot: item.dyeLot }) })
+  }
+  const select = (kind: Material['kind'], id: string) => {
+    const items = inventory.filter(item => item.kind === kind)
+    return items.length > 0 && <Select label={kind + ' inventory'} value={id} values={[
+      { value: '', label: 'Enter details manually' }, ...items.map(item => ({ value: item.id, label: materialLabel(item) })),
+    ]} change={value => pick(kind, value)}/>
+  }
+  return <Form button="Save current materials" save={() => save(draft)}>
+    {select('Hook', draft.hookId)}
+    <div className="form-grid">{field('hookSize', 'Current hook size')}{field('hookBrand', 'Hook brand')}</div>
+    {select('Yarn', draft.yarnId)}
+    <div className="form-grid">{field('yarnBrand', 'Yarn brand')}{field('yarnProduct', 'Yarn product')}{field('yarnColor', 'Yarn color')}{field('yarnDyeLot', 'Yarn dye lot')}</div>
   </Form>
 }
 export function MarkerEditor({ marker, page, save }: { marker?: Pattern['markers'][number]; page: string; save: (marker: Pattern['markers'][number]) => Promise<void> }) {

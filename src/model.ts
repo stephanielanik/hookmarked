@@ -6,11 +6,24 @@ const id = z.string().min(1)
 const words = z.string()
 const ids = z.array(id)
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
+const currentMaterialsSchema = z.object({
+  hookSize: words, hookBrand: words, yarnBrand: words, yarnProduct: words,
+  yarnColor: words, yarnDyeLot: words, hookId: words, yarnId: words,
+})
+export type CurrentMaterials = z.infer<typeof currentMaterialsSchema>
 export const checkpointSchema = z.object({
   section: words, page: words, row: words, repeat: words, position: words,
   rowUnit: z.enum(['Row', 'Round']).optional(), rowKind: z.enum(['Next to complete', 'Last completed']), hook: words, yarn: words,
-  finished: words, instructions: words, next: words, worked: words,
+  currentMaterials: currentMaterialsSchema.optional(), finished: words, instructions: words, next: words, worked: words,
 })
+export function withCurrentMaterials(checkpoint: Checkpoint, materials: CurrentMaterials): Checkpoint {
+  return {
+    ...checkpoint, currentMaterials: materials,
+    hook: [materials.hookSize, materials.hookBrand].filter(Boolean).join(' · '),
+    yarn: [materials.yarnBrand, materials.yarnProduct, materials.yarnColor,
+      materials.yarnDyeLot && 'Lot ' + materials.yarnDyeLot].filter(Boolean).join(' · '),
+  }
+}
 export const counterSchema = z.object({
   id, name: words, type: z.enum(counterTypes), value: count, previous: count.nullable(),
   target: count.nullable(), notes: words,
@@ -27,7 +40,7 @@ export const projectSchema = workspace.extend({
 export const patternSchema = z.object({
   id, name: words, designer: words, type: z.enum(['PDF', 'Website', 'Printed']),
   url: words, publication: words, notes: words, fileId: words, photos: ids,
-  page: count, markers: z.array(z.object({ id, page: words, section: words, note: words })),
+  fingerprint: words.optional(), page: count, markers: z.array(z.object({ id, page: words, section: words, note: words })),
 })
 export const stitchSchema = z.object({
   id, name: words, abbreviation: words, terminology: z.enum(['US', 'UK']),
