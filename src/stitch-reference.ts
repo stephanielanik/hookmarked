@@ -1,4 +1,5 @@
 import { stitchCategories, stitchSchema, type Stitch } from './model'
+import { patternRevisions } from './stitch-patterns'
 
 export const cyc = 'https://www.craftyarncouncil.com/standards/crochet-abbreviations'
 const sarah = (slug: string) => 'https://sarahmaker.com/crochet-' + slug + '/'
@@ -23,7 +24,7 @@ export const legacyUSInstructions = [
   'Yarn over, insert your hook, yarn over and pull up a loop. Yarn over and pull through two loops twice.',
 ]
 
-export const referenceStitches: Stitch[] = [
+const previousReferenceStitches: Stitch[] = [
   entry('reference-0', 0, 'Chain', legacyUSInstructions[0], { abbreviation: 'ch', difficulty: 'Beginner', source: cyc, tips: 'Keep foundation chains loose enough to insert your hook on the first row.' }),
   entry('reference-1', 0, 'Slip stitch', legacyUSInstructions[1], { abbreviation: 'sl st', difficulty: 'Beginner', source: cyc, tips: 'Avoid pulling a slip stitch tight when you need to work into it later.' }),
   entry('reference-2', 0, 'Single crochet', legacyUSInstructions[2], { abbreviation: 'sc', difficulty: 'Beginner', source: cyc, turningChain: 'Often ch 1, uncounted.' }),
@@ -132,6 +133,32 @@ export const referenceStitches: Stitch[] = [
 
 export const normalizeStitchText = (value: string) => value.trim().toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
 
+const previousReferenceById = new Map(previousReferenceStitches.map(stitch => [stitch.id, stitch]))
+const protectedFields = ['instructions', 'steps', 'multiple', 'repeat', 'turningChain', 'tips', 'source'] as const
+const techniqueLinks: Record<string, string[]> = {
+  'reference-magic-ring': ['reference-0', 'reference-1', 'reference-2'],
+}
+
+export function reviseReferenceStitch(stitch: Stitch): Stitch {
+  const previous = previousReferenceById.get(stitch.id)
+  if (!previous || stitch.terminology !== 'US') return stitch
+  if (previous.entryType !== 'Stitch Pattern') {
+    const links = techniqueLinks[stitch.id]
+    return links && !stitch.relatedStitchIds && stitch.instructions === previous.instructions
+      ? { ...stitch, relatedStitchIds: links } : stitch
+  }
+  if (stitch.needsResearch !== undefined ||
+      protectedFields.some(field => JSON.stringify(stitch[field]) !== JSON.stringify(previous[field]))) return stitch
+  const patch = patternRevisions[stitch.id]
+  if (!patch) return { ...stitch, needsResearch: true }
+  return {
+    ...stitch, ...patch, needsResearch: false,
+    aliases: patch.aliases ? [...new Set([...(stitch.aliases ?? []), ...patch.aliases])] : stitch.aliases,
+    relatedStitchIds: stitch.relatedStitchIds ?? patch.relatedStitchIds,
+  }
+}
+
+export const referenceStitches = previousReferenceStitches.map(reviseReferenceStitch)
 const referenceById = new Map(referenceStitches.map(stitch => [stitch.id, stitch]))
 
 export function enrichLegacyStitch(stitch: Stitch): Stitch {

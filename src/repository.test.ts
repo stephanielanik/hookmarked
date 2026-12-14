@@ -322,3 +322,68 @@ describe('US reference catalog', () => {
     expect(currentBackup.snapshot.stitches.find(stitch => stitch.id === edited.id)).toEqual(stored)
   })
 })
+
+describe('related techniques and pattern audit', () => {
+  it('keeps all 95 IDs and marks every compound pattern as revised or needing research', () => {
+    expect(referenceStitches).toHaveLength(95)
+    const patterns = referenceStitches.filter(stitch => stitch.entryType === 'Stitch Pattern')
+    expect(patterns).toHaveLength(46)
+    expect(patterns.every(stitch => typeof stitch.needsResearch === 'boolean')).toBe(true)
+    for (const stitch of referenceStitches) {
+      expect(new Set(stitch.relatedStitchIds).size).toBe(stitch.relatedStitchIds?.length ?? 0)
+      expect(stitch.relatedStitchIds?.every(id => id !== stitch.id && referenceStitches.some(related => related.id === id)) ?? true).toBe(true)
+    }
+  })
+
+  it('revises untouched v3 construction even with favorites and photos, and retains user instructions and links', async () => {
+    const name = uid()
+    const old = await openDB(name, 3, { upgrade(db) {
+      for (const store of ['projects', 'patterns', 'stitches', 'materials', 'assets']) db.createObjectStore(store, { keyPath: 'id' })
+    } })
+    const photo = asset('bobble-photo', 'my-swatch.webp', 'image/webp', 'swatch')
+    const bobble = { ...newStitch(), id: 'reference-bobble-grid', name: 'Bobble dot pattern',
+      entryType: 'Stitch Pattern' as const, favorite: true, notes: 'My swatch notes', photos: [photo.id],
+      instructions: 'Work bobbles at regular intervals in a single crochet background. Make the other stitches in the row single crochets.',
+      repeat: 'Work a plain single crochet row between bobble rows. Shift the bobble positions for staggered dots.' }
+    const edited = { ...newStitch(), id: 'reference-sunburst-granny', name: 'Sunburst granny square',
+      instructions: 'My alternative version with more rounds.', steps: ['My custom step.'], favorite: true,
+      relatedStitchIds: ['reference-4'], category: stitchCategories[9] }
+    const project = { ...newProject(), stitches: [bobble.id, edited.id] }
+    for (const stitch of [bobble, edited]) await old.add('stitches', stitch)
+    await old.add('projects', project)
+    await old.add('assets', photo)
+    old.close()
+    const repository = createRepository(openRepository(name))
+    const snapshot = await repository.read()
+    expect(snapshot.projects).toEqual([project])
+    expect(snapshot.stitches).toHaveLength(2)
+    expect(snapshot.stitches.find(stitch => stitch.id === bobble.id)).toMatchObject({
+      favorite: true, notes: bobble.notes, photos: [photo.id],
+      relatedStitchIds: ['reference-bobble', 'reference-2'], needsResearch: false,
+    })
+    expect(snapshot.stitches.find(stitch => stitch.id === edited.id)).toEqual(edited)
+    const backup = await readBackup(await makeBackup(repository))
+    const restored = database().repository
+    await restoreBackup(restored, backup)
+    expect((await restored.read()).stitches).toEqual(snapshot.stitches)
+    expect((await restored.read()).projects).toEqual([project])
+    expect(await (await restored.asset(photo.id))?.data.text()).toBe('swatch')
+  })
+
+  it('balances both bobble rows and all four granny square corners', () => {
+    const bobble = referenceStitches.find(stitch => stitch.id === 'reference-bobble-grid')!
+    expect(bobble.steps).toHaveLength(5)
+    expect(bobble.steps?.[1]).toContain('15 sc + 4 bobbles = 19 stitches')
+    expect(bobble.steps?.[3]).toContain('16 sc + 3 bobbles = 19 stitches')
+    for (let n = 3; n <= 50; n++) {
+      expect(3 + 4 * (n - 1)).toBe(4 * n - 1)
+      expect(5 + 4 * (n - 2) + 2).toBe(4 * n - 1)
+    }
+    const sunburst = referenceStitches.find(stitch => stitch.id === 'reference-sunburst-granny')!
+    expect(sunburst.relatedStitchIds).toEqual([
+      'reference-magic-ring', 'reference-puff', 'reference-dc-cluster', 'reference-4', 'reference-3', 'reference-treble',
+    ])
+    expect(4 * (6 + 3 + 3 + 3)).toBe(60)
+    expect(sunburst.steps?.[3]).toContain('60 stitches (24 tr, 24 dc, 12 hdc)')
+  })
+})

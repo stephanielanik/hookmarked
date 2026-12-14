@@ -1,12 +1,30 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, BookOpen, Plus, Search, Star } from 'lucide-react'
 import { safeUrl, stitchCategories, stitchDifficulties, stitchTypes, type Stitch } from './model'
 import type { Repository } from './repository'
 import { matchesStitch } from './stitch-reference'
+import type { StitchHistory } from './stitch-history'
 import { Photos, Select } from './ui'
 
-export function StitchLibrary({ stitches, selectedId, repository, open, edit, add, reload }: {
+function RelatedTechniques({ entry, stitches, open }: {
+  entry: Stitch; stitches: Stitch[]; open: (origin: Stitch, target: Stitch) => void
+}) {
+  const related = [...new Set(entry.relatedStitchIds)].flatMap(id => {
+    const item = stitches.find(stitch => stitch.id === id && stitch.id !== entry.id && matchesStitch(stitch))
+    return item ? [item] : []
+  })
+  if (!related.length) return null
+  return <section className="panel stitch-detail" aria-label="Related Techniques">
+    <h2>Related Techniques</h2>
+    {related.map(item => <button className="list-row quick-project" key={item.id} onClick={() => open(entry, item)}>
+      <span><strong>{item.name}</strong>{item.abbreviation && <small>{item.abbreviation}</small>}</span><ArrowRight size={16}/>
+    </button>)}
+  </section>
+}
+
+export function StitchLibrary({ stitches, selectedId, repository, open, openRelated, historyEntry, back, edit, add, reload }: {
   stitches: Stitch[]; selectedId?: string; repository: Repository; open: (id?: string) => void
+  openRelated: (origin: Stitch, target: Stitch) => void; historyEntry?: StitchHistory; back: () => void
   edit: (stitch: Stitch) => void; add: () => void; reload: () => Promise<void>
 }) {
   const [query, setQuery] = useState('')
@@ -17,6 +35,15 @@ export function StitchLibrary({ stitches, selectedId, repository, open, edit, ad
   const [error, setError] = useState('')
   const selected = stitches.find(stitch => stitch.id === selectedId && matchesStitch(stitch))
   const id = selected?.id
+  const heading = useRef<HTMLHeadingElement>(null)
+  useLayoutEffect(() => {
+    if (!id || !historyEntry) return
+    heading.current?.focus({ preventScroll: true })
+    window.scrollTo(0, historyEntry.scrollY)
+    // Reapply after browser Back has finished restoring native history state.
+    const frame = window.requestAnimationFrame(() => window.scrollTo(0, historyEntry.scrollY))
+    return () => window.cancelAnimationFrame(frame)
+  }, [id, historyEntry])
   useEffect(() => {
     if (id) void repository.updateStitchActivity(id, { viewedAt: new Date().toISOString() }).then(reload)
       .catch(() => setError('Recent stitch activity could not be saved.'))
@@ -32,15 +59,21 @@ export function StitchLibrary({ stitches, selectedId, repository, open, edit, ad
     </button>
   }
   const notice = error && <p className="notice error" role="alert">{error}</p>
+  if (selectedId && !selected) {
+    return <><button className="text-button back" onClick={historyEntry?.parent ? back : () => open()}>
+      <ArrowLeft size={17}/> {historyEntry?.parent?.name ?? 'Stitch Library'}
+    </button><section className="empty"><h2>Stitch unavailable</h2></section></>
+  }
   if (selected) {
     const source = safeUrl(selected.source ?? '')
     const tutorial = safeUrl(selected.tutorial)
     return <>
-      <button className="text-button back" onClick={() => open()}><ArrowLeft size={17}/> Stitch Library</button>
-      <header className="page-head"><div><h1>{selected.name}</h1>
+      <button className="text-button back" onClick={historyEntry?.parent ? back : () => open()}><ArrowLeft size={17}/> {historyEntry?.parent?.name ?? 'Stitch Library'}</button>
+      <header className="page-head"><div><h1 ref={heading} tabIndex={-1}>{selected.name}</h1>
         <p>{[selected.abbreviation ? 'US · ' + selected.abbreviation : 'US terminology', selected.entryType, selected.difficulty].filter(Boolean).join(' · ')}</p>
       </div><div className="button-row">{star(selected)}<button className="secondary" onClick={() => edit(selected)}>Edit stitch</button></div></header>
       {notice}
+      {selected.needsResearch && <p className="notice"><strong>Needs research</strong> Construction overview. A verified start-to-finish pattern is still pending.</p>}
       <article className="panel stitch-detail">
         <h2>{selected.entryType === 'Stitch Pattern' ? 'How the pattern works' : 'How to work the stitch'}</h2><p className="preserve">{selected.instructions}</p>
         {selected.steps?.length ? <ol>{selected.steps.map((step, index) => <li key={index}>{step}</li>)}</ol> : null}
@@ -51,6 +84,7 @@ export function StitchLibrary({ stitches, selectedId, repository, open, edit, ad
         {(tutorial || source) && <div className="button-row stitch-links">{tutorial && <a href={tutorial} target="_blank" rel="noreferrer">Tutorial <ArrowRight size={15}/></a>}
           {source && <a href={source} target="_blank" rel="noreferrer">Reference <ArrowRight size={15}/></a>}</div>}
       </article>
+      <RelatedTechniques entry={selected} stitches={stitches} open={openRelated}/>
     </>
   }
   const results = stitches.filter(stitch => matchesStitch(stitch, { query, category, difficulty, entryType, favorite: mode === 'Favorites', recent: mode === 'Recently viewed' }))
@@ -71,6 +105,7 @@ export function StitchLibrary({ stitches, selectedId, repository, open, edit, ad
     {results.length ? <div className="library-grid">{results.map(stitch => <article className="panel stitch-card" key={stitch.id}>
       <div className="section-head"><button className="stitch-card-title" onClick={() => open(stitch.id)}><h2>{stitch.name}</h2></button>{star(stitch)}</div>
       <p className="muted">{[stitch.abbreviation, stitch.entryType, stitch.difficulty].filter(Boolean).join(' · ') || 'Individual Stitch'}</p>
+      {stitch.needsResearch && <p className="muted">Needs research</p>}
       <p className="stitch-card-category">{stitch.category ?? stitchCategories[0]}</p>
       <button className="text-button" onClick={() => open(stitch.id)}>View instructions <ArrowRight size={16}/></button>
     </article>)}</div> : <section className="empty"><BookOpen/><h2>No matching stitches</h2></section>}

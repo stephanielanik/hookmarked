@@ -7,7 +7,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "prebuild": "node scripts/copy-pdf-assets.mjs"
+    "prebuild": "node scripts/copy-pdf-assets.mjs",
+    "test:browser": "playwright test"
   },
   "keywords": [],
   "author": "",
@@ -15,24 +16,25 @@
   "type": "module",
   "private": true,
   "dependencies": {
-    "react": "^19.1.0",
-    "react-dom": "^19.1.0",
-    "lucide-react": "^0.511.0",
+    "@fontsource-variable/dm-sans": "^5.2.8",
+    "@fontsource-variable/fraunces": "^5.2.8",
     "idb": "^8.0.3",
     "jszip": "^3.10.1",
+    "lucide-react": "^0.511.0",
     "pdfjs-dist": "^5.4.149",
-    "zod": "^4.1.0",
-    "@fontsource-variable/dm-sans": "^5.2.8",
-    "@fontsource-variable/fraunces": "^5.2.8"
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "zod": "^4.1.0"
   },
   "devDependencies": {
-    "vite": "^7.1.0",
-    "typescript": "~5.9.2",
-    "@vitejs/plugin-react": "^5.0.2",
+    "@playwright/test": "^1.66.0",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
-    "vitest": "^3.2.4",
+    "@vitejs/plugin-react": "^5.0.2",
     "fake-indexeddb": "^6.2.2",
-    "vite-plugin-pwa": "^1.0.3"
+    "typescript": "~5.9.2",
+    "vite": "^7.1.0",
+    "vite-plugin-pwa": "^1.0.3",
+    "vitest": "^3.2.4"
   }
 }

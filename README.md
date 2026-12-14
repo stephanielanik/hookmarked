@@ -18,6 +18,8 @@ npm run preview
 
 Open the `/hookmarked/` base path shown by Vite. The production build includes the offline service worker. After the first online load and precache, the journal and saved PDFs work offline. Links to original pattern websites and tutorial websites require connectivity.
 
+Run the browser regression tests against the production build with `npx playwright install chromium` and `npm run test:browser`. If Chromium is already installed, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to its path.
+
 ## Device storage and backups
 
 Data belongs to the browser profile and site origin where it was entered. There is no server-side account or automatic device synchronization. Browser settings, private browsing, low device storage, and clearing site data can affect persistence. The Cloud preview, GitHub Pages, and a local Vite process each have separate storage.

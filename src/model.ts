@@ -54,7 +54,7 @@ export const stitchSchema = z.object({
   instructions: words, tutorial: words, notes: words, photos: ids,
   aliases: z.array(words).optional(), category: z.enum(stitchCategories).optional(),
   additionalCategories: z.array(z.enum(stitchCategories)).optional(), entryType: z.enum(stitchTypes).optional(),
-  difficulty: z.enum(stitchDifficulties).optional(), steps: z.array(words).optional(),
+  difficulty: z.enum(stitchDifficulties).optional(), steps: z.array(words).optional(), relatedStitchIds: ids.optional(), needsResearch: z.boolean().optional(),
   multiple: words.optional(), repeat: words.optional(), turningChain: words.optional(),
   tips: words.optional(), source: words.optional(), favorite: z.boolean().optional(), viewedAt: words.optional(),
 })

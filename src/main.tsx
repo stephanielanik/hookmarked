@@ -12,6 +12,7 @@ import { newMaterial, newPattern, newProject, newStitch, statuses, type Asset, t
 import { PatternView, ProjectView, tabs, type Tab } from './project'
 import { createRepository, openRepository } from './repository'
 import { StitchLibrary } from './stitch-library'
+import { followRelatedStitch, readStitchHistory } from './stitch-history'
 import { base, Modal, Photos, Select } from './ui'
 
 const repository = createRepository(openRepository())
@@ -21,10 +22,10 @@ const nav = [
   { key: 'materials', name: 'Yarn & Hooks', icon: Bookmark }, { key: 'finished', name: 'Finished Gallery', icon: GalleryHorizontal },
 ] as const
 type Page = typeof nav[number]['key']
-type Location = { page: Page; id?: string; tab?: Tab }
+type Location = { page: Page; id?: string; tab?: Tab; stitchHistory?: ReturnType<typeof readStitchHistory> }
 function getLocation(): Location {
   const [key, id, tab] = window.location.hash.slice(1).split('/')
-  return { page: nav.find(item => item.key === key)?.key ?? 'home', id, tab: tabs.find(item => encodeURIComponent(item) === tab) }
+  return { page: nav.find(item => item.key === key)?.key ?? 'home', id, stitchHistory: key === 'stitches' ? readStitchHistory(window.history.state, id) : undefined, tab: tabs.find(item => encodeURIComponent(item) === tab) }
 }
 
 function App() {
@@ -47,7 +48,11 @@ function App() {
   useEffect(() => {
     const changed = () => { setLocation(getLocation()); setQuery(''); setMenu(false) }
     window.addEventListener('hashchange', changed)
-    return () => window.removeEventListener('hashchange', changed)
+    window.addEventListener('popstate', changed)
+    return () => {
+      window.removeEventListener('hashchange', changed)
+      window.removeEventListener('popstate', changed)
+    }
   }, [])
   function go(page: Page, id?: string, tab?: Tab) {
     if (page !== location.page || id !== location.id) window.scrollTo(0, 0)
@@ -137,7 +142,11 @@ function App() {
     </>
   } else if (location.page === 'stitches') {
     content = <StitchLibrary stitches={snapshot.stitches} selectedId={location.id} repository={repository}
-      open={id => go('stitches', id)} edit={editStitch} add={() => editStitch()} reload={reload}/>
+      open={id => go('stitches', id)} historyEntry={location.stitchHistory}
+      openRelated={(origin, target) => {
+        followRelatedStitch(window.history, origin, target, window.scrollY)
+        setLocation(getLocation())
+      }} back={() => window.history.back()} edit={editStitch} add={() => editStitch()} reload={reload}/>
   } else {
     content = <>{pageHead('Yarn & Hooks', 'Keep track of the materials you have and use.', <div className="button-row"><button className="primary" onClick={() => editMaterial(newMaterial('Yarn'))}><Plus size={18}/> Add yarn</button><button className="secondary" onClick={() => editMaterial(newMaterial('Hook'))}><Plus size={18}/> Add hook</button></div>)}
       <div className="filters">{search('Search inventory')}</div>
