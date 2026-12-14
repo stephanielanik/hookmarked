@@ -1,0 +1,7 @@
+node_modules/
+dist/
+coverage/
+public/pdf/
+
+playwright-report/
+test-results/
